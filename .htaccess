@@ -1,0 +1,65 @@
+# COOL-Grades – Zugriffsschutz für Apache 2.4
+#
+# Diese Datei sperrt alles, was nicht direkt im Browser aufgerufen werden muss:
+# Bibliotheken, Hilfs- und Testskripte, Migrationen, Dokumentation, Logs,
+# Konfiguration und Installationsreste. Erreichbar bleiben nur die PHP-Seiten im
+# Hauptordner, in admin/ und teacher/ sowie assets/.
+#
+# Voraussetzungen: "AllowOverride All" (oder mindestens AuthConfig, FileInfo,
+# Indexes, Limit, Options=Indexes) für das App-Verzeichnis und mod_rewrite.
+# Funktioniert auch, wenn die App in einem Unterordner liegt
+# (z. B. https://schule.at/cool-grades/).
+#
+# Nginx liest diese Datei nicht – siehe docs/security-deployment.md.
+
+# Keine Verzeichnislisten anzeigen
+Options -Indexes
+DirectoryIndex index.php
+
+# ---------------------------------------------------------------------------
+# 1. Versteckte Dateien (.git, .env, .htaccess, .DS_Store …)
+# ---------------------------------------------------------------------------
+<FilesMatch "^\.">
+  Require all denied
+</FilesMatch>
+
+# ---------------------------------------------------------------------------
+# 2. Konfiguration, Datenbankschema, Sperrdateien, Logs, Backups, Doku
+# ---------------------------------------------------------------------------
+<FilesMatch "^(config\.php|config\.example\.php|version\.json|install\.lock)$">
+  Require all denied
+</FilesMatch>
+
+<FilesMatch "\.(sql|sql\.gz|md|lock|log|bak|dump|db|sqlite|sqlite3|sh|py|dist|ini|env)$">
+  Require all denied
+</FilesMatch>
+
+# ---------------------------------------------------------------------------
+# 3. Ordner, die nur von PHP oder auf der Kommandozeile gebraucht werden
+# ---------------------------------------------------------------------------
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # .well-known (z. B. Let's Encrypt) erlauben, andere versteckte Ordner sperren
+  RewriteRule (^|/)\.well-known/ - [L]
+  RewriteRule (^|/)\. - [F]
+
+  # lib/, partials/: werden nur per require geladen
+  # migrations/: SQL-Dateien, laufen über install.php bzw. lib/db.php
+  # scripts/, tools/: Kommandozeile und Cronjobs (php …/tools/…)
+  # data/: Vorgabedateien, liest PHP direkt
+  # docs/: Dokumentation, öffentlich auf GitHub
+  # logs/, backups/, exports/, tmp/, cache/, .runtime/: Laufzeitdaten
+  RewriteRule ^(lib|partials|migrations|scripts|tools|data|docs|logs|backups|exports|tmp|cache|vendor|node_modules)(/|$) - [F,NC]
+
+  # Installationsassistent sperren, sobald install.lock existiert
+  RewriteCond %{REQUEST_FILENAME} ^(.*/)install(_check)?\.php$
+  RewriteCond %1install.lock -f
+  RewriteRule ^install(_check)?\.php$ - [F]
+</IfModule>
+
+# Ohne mod_rewrite greifen die Ordnersperren nicht. Dann bitte die Ordner in der
+# Apache-Konfiguration sperren, z. B.:
+#   <DirectoryMatch "/pfad/zur/app/(lib|partials|migrations|scripts|tools|data|docs|logs)">
+#     Require all denied
+#   </DirectoryMatch>
