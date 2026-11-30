@@ -169,7 +169,7 @@ CREATE TABLE IF NOT EXISTS lesson_sessions (
   source VARCHAR(16) NOT NULL DEFAULT 'manual',
   external_uid VARCHAR(128) NULL,
   webuntis_subgroup CHAR(1) NULL,
-  topic VARCHAR(255) NULL,
+  topic TEXT NULL, -- Stundenthema; often several sentences (Inhalt, Reflexion, Hausübung), see migrations/2026-10-16_long_topic_and_observation_text.sql
   created_at DATETIME NOT NULL,
   FOREIGN KEY (teacher_id) REFERENCES users(id) ON DELETE CASCADE,
   FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
@@ -236,7 +236,7 @@ CREATE TABLE IF NOT EXISTS participation_events (
   phase_option_id INT NULL,
   homework_option_id INT NULL,
 
-  reason_text VARCHAR(255) NULL,
+  reason_text TEXT NULL, -- "Kurze Beobachtung / Anlass"; may hold several sentences, see migrations/2026-10-16_long_topic_and_observation_text.sql
   note TEXT NULL, -- deprecated: retired in favour of reason_text alone ("Kurze Beobachtung / Anlass"); see migrations/2026-09-06_participation_note_merge.sql. Kept only so historical rows are never lost; entry masks no longer write to it.
   pedagogical_mode VARCHAR(16) NULL,
   created_at DATETIME NOT NULL,

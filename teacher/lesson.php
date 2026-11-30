@@ -176,7 +176,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
               'lesson_id'=>$lesson_id,
               'sort'=>$sort,
               'msg'=>'updated',
-            ]));
+            ]).'#lesson-'.$lesson_id);
             exit;
           }catch(PDOException $e){
             $err='Speichern nicht möglich: Für dieses Datum und diese UE gibt es in Klasse und Fach bereits eine Stunde.';
@@ -191,7 +191,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
       'lesson_id'=>$lesson_id,
       'sort'=>$sort,
       'err'=>$err ?: 'Speichern nicht möglich.',
-    ]));
+    ]).($lesson_id ? '#lesson-'.$lesson_id : ''));
     exit;
   }
 
@@ -404,6 +404,38 @@ if($class_id && $subject_id){
 
 $compact_forms = compact_entry_forms_enabled($u);
 
+// "Bisherige Stunden" can hold a whole school year (WebUntis imports), so
+// with "Datum alt zuerst" the current week ended up far down the list and
+// had to be scrolled to again after every "Speichern" (2026-10 teacher
+// feedback). Lessons older than the teacher's own look-back window
+// (pref_lesson_lookback_days, Kontoeinstellungen - the same window
+// participation_new.php uses for picking up an existing lesson) are
+// therefore collapsed by default and can be shown again with one click.
+// Exception: if the row just saved/selected is itself older, everything is
+// shown so the teacher lands on exactly that row.
+$lesson_lookback_days=(int)($u['pref_lesson_lookback_days'] ?? 14);
+if($lesson_lookback_days<1 || $lesson_lookback_days>60) $lesson_lookback_days=14;
+$today_iso=date('Y-m-d');
+$older_cutoff=date('Y-m-d', strtotime('-'.$lesson_lookback_days.' days'));
+$older_count=0;
+$anchor_date='';
+foreach($lessons as $row){
+  $d=(string)$row['lesson_date'];
+  if($d<$older_cutoff) $older_count++;
+  // "Heute"-anchor: today, else the next upcoming lesson, else the latest one.
+  if($d>=$today_iso){
+    if($anchor_date==='' || $anchor_date<$today_iso || $d<$anchor_date) $anchor_date=$d;
+  } elseif($anchor_date==='' || ($anchor_date<$today_iso && $d>$anchor_date)){
+    $anchor_date=$d;
+  }
+}
+$today_anchor_id=0;
+foreach($lessons as $row){
+  if((string)$row['lesson_date']===$anchor_date){ $today_anchor_id=(int)$row['id']; break; }
+}
+$show_older = ($_GET['show_older'] ?? '')==='1'
+  || ($ls && (string)$ls['lesson_date']<$older_cutoff);
+
 render_header('Stundenerfassung',$u);
 ?>
 <div class="grid"><div class="col-12"><div class="card">
@@ -457,15 +489,15 @@ render_header('Stundenerfassung',$u);
         <input class="input" type="date" name="lesson_date" value="<?php echo h($_GET['lesson_date'] ?? date('Y-m-d')); ?>">
       </div>
 
-      <div>
+      <div style="flex:0 0 150px;min-width:150px">
         <label class="muted">UE/Stunde</label>
-        <input class="input" type="text" name="lesson_unit" placeholder="z.B. 3 oder 3-4 oder 3,4" inputmode="numeric" required>
+        <input class="input" type="text" name="lesson_unit" placeholder="z.B. 3-4" inputmode="numeric" maxlength="16" required>
         <div class="muted" style="font-size:.85em;margin-top:4px">Format: <b>3</b> · <b>3-4</b> · <b>3,4,6</b><?php if($ue_legend): ?><br><?php echo h($ue_legend); ?><?php endif; ?></div>
       </div>
 
-      <div style="flex:1">
+      <div style="flex:1 1 100%;min-width:260px">
         <label class="muted">Thema (optional)</label>
-        <input class="input" name="topic" placeholder="z.B. Arbeitsvertrag">
+        <textarea class="input lesson-topic-input" name="topic" rows="2" placeholder="z.B. Gesellschafterversammlung beendet. Reflexion des Rollenspiels. Hausübung …"></textarea>
       </div>
 
       <div style="flex:0 0 auto">
@@ -566,6 +598,17 @@ render_header('Stundenerfassung',$u);
         <?php echo csrf_input(); ?>
         <input type="hidden" name="return" value="<?php echo h($bulk_delete_return); ?>">
       </form>
+      <?php if($today_anchor_id || $older_count>0): ?>
+        <div class="row" style="align-items:center;gap:10px;margin-bottom:8px">
+          <?php if($today_anchor_id): ?>
+            <button type="button" class="btn small secondary" id="lessonsJumpToday" data-target="lesson-<?php echo (int)$today_anchor_id; ?>" style="flex:0 0 auto;min-width:0;width:auto">Zu heute springen</button>
+          <?php endif; ?>
+          <?php if($older_count>0): ?>
+            <button type="button" class="btn small secondary" id="lessonsToggleOlder" data-count="<?php echo (int)$older_count; ?>" aria-expanded="<?php echo $show_older?'true':'false'; ?>" style="flex:0 0 auto;min-width:0;width:auto"><?php echo $show_older ? 'Ältere Stunden ausblenden' : 'Ältere Stunden einblenden ('.(int)$older_count.')'; ?></button>
+            <span class="small muted" id="lessonsOlderHint" style="flex:1 1 auto;min-width:0"<?php echo $show_older?' hidden':''; ?>>Stunden vor dem <?php echo h(date('d.m.Y', strtotime($older_cutoff))); ?> sind ausgeblendet (Zeitraum: <?php echo (int)$lesson_lookback_days; ?> Tage, änderbar in den <a href="<?php echo h($bp); ?>/account.php#account-pref-lesson-lookback">Kontoeinstellungen</a> unter „Stundenkontext: rückwirkende Erfassung“).</span>
+          <?php endif; ?>
+        </div>
+      <?php endif; ?>
       <div class="row" style="align-items:center;gap:10px;margin-bottom:8px">
         <label class="small muted" style="display:flex;gap:6px;align-items:center;min-width:auto">
           <input type="checkbox" id="lessonsSelectAll" style="width:auto">
@@ -573,13 +616,27 @@ render_header('Stundenerfassung',$u);
         </label>
         <button form="lessonsBulkDeleteForm" type="submit" id="lessonsBulkDeleteBtn" class="btn small danger" disabled>Markierte löschen (<span id="lessonsBulkCount">0</span>)</button>
       </div>
-      <table class="table">
+      <style>
+        .lessons-table.hide-older tr.lesson-row-older{display:none}
+        .lessons-table tbody tr{scroll-margin-top:96px}
+        .lessons-table tr.lesson-row-today td:first-child{box-shadow:inset 4px 0 0 var(--ok,#12b76a)}
+        .lessons-table .lesson-ue-input{width:4.5em;min-width:0;text-align:center}
+        .lessons-table .lesson-topic-input{min-height:2.6em;resize:vertical}
+        @media (min-width:721px){
+          .lessons-table th.lesson-ue-col{width:80px}
+          .lessons-table td.lesson-topic-cell{min-width:320px;width:45%}
+        }
+        .lessons-table tr.lesson-row-flash{animation:lessonRowFlash 1.6s ease-out}
+        @keyframes lessonRowFlash{from{background:rgba(18,183,106,.22)}to{background:transparent}}
+        @media (prefers-reduced-motion: reduce){.lessons-table tr.lesson-row-flash{animation:none}}
+      </style>
+      <table class="table lessons-table<?php echo $show_older?'':' hide-older'; ?>" id="lessonsTable">
         <thead>
           <tr>
             <th>Markieren</th>
             <th>Datum</th>
             <th>Zeit</th>
-            <th>UE</th>
+            <th class="lesson-ue-col">UE</th>
             <th>Thema</th>
             <th>Einträge</th>
             <th>Aktion</th>
@@ -593,6 +650,9 @@ render_header('Stundenerfassung',$u);
               $row_form_id='lessonRow'.$row_lesson_id;
               $row_selected=($lesson_id===$row_lesson_id);
               $row_has_time=!empty($row['start_time']);
+              $row_is_older=((string)$row['lesson_date']<$older_cutoff);
+              $row_is_today=((string)$row['lesson_date']===$today_iso);
+              $row_classes=trim(($row_is_older?'lesson-row-older':'').' '.($row_is_today?'lesson-row-today':''));
               $row_time_label=$row_has_time
                 ? substr((string)$row['start_time'],0,5).($row['end_time'] ? '–'.substr((string)$row['end_time'],0,5) : '')
                 : '';
@@ -603,7 +663,7 @@ render_header('Stundenerfassung',$u);
                 'msg'=>'deleted',
               ]);
             ?>
-            <tr<?php echo $row_selected?' style="background:var(--brand-primary-soft-alt)"':''; ?>>
+            <tr id="lesson-<?php echo (int)$row_lesson_id; ?>"<?php echo $row_classes!==''?' class="'.h($row_classes).'"':''; ?><?php echo $row_selected?' style="background:var(--brand-primary-soft-alt)"':''; ?>>
               <td data-label="Markieren">
                 <?php if($row_usage===0 && !$selectedClassReadonly): ?>
                   <input type="checkbox" class="lesson-bulk-checkbox" name="lesson_ids[]" value="<?php echo (int)$row_lesson_id; ?>" form="lessonsBulkDeleteForm">
@@ -613,6 +673,7 @@ render_header('Stundenerfassung',$u);
               </td>
               <td data-label="Datum">
                 <input form="<?php echo h($row_form_id); ?>" class="input" type="date" name="lesson_date" value="<?php echo h((string)$row['lesson_date']); ?>" required <?php echo $selectedClassReadonly?'disabled':''; ?>>
+                <?php if($row_is_today): ?><span class="badge ok" style="margin-top:4px">heute</span><?php endif; ?>
               </td>
               <td data-label="Zeit" style="white-space:nowrap">
                 <?php if($row_time_label): ?>
@@ -622,11 +683,11 @@ render_header('Stundenerfassung',$u);
                   <span class="muted">–</span>
                 <?php endif; ?>
               </td>
-              <td data-label="UE" style="min-width:110px">
-                <input form="<?php echo h($row_form_id); ?>" class="input" type="text" name="lesson_unit" value="<?php echo h((string)$row['lesson_unit']); ?>" inputmode="numeric" placeholder="<?php echo $row_has_time?'optional':''; ?>" <?php echo $row_has_time?'':'required'; ?> <?php echo $selectedClassReadonly?'disabled':''; ?>>
+              <td data-label="UE">
+                <input form="<?php echo h($row_form_id); ?>" class="input lesson-ue-input" type="text" name="lesson_unit" maxlength="16" value="<?php echo h((string)$row['lesson_unit']); ?>" inputmode="numeric" placeholder="<?php echo $row_has_time?'optional':''; ?>" <?php echo $row_has_time?'':'required'; ?> <?php echo $selectedClassReadonly?'disabled':''; ?>>
               </td>
-              <td data-label="Thema">
-                <input form="<?php echo h($row_form_id); ?>" class="input" type="text" name="topic" value="<?php echo h((string)($row['topic'] ?? '')); ?>" placeholder="Thema" <?php echo $selectedClassReadonly?'disabled':''; ?>>
+              <td data-label="Thema" class="lesson-topic-cell">
+                <textarea form="<?php echo h($row_form_id); ?>" class="input lesson-topic-input" name="topic" rows="2" placeholder="Thema" <?php echo $selectedClassReadonly?'disabled':''; ?>><?php echo h((string)($row['topic'] ?? '')); ?></textarea>
               </td>
               <td data-label="Einträge">
                 <?php if($row_usage>0): ?>
@@ -646,6 +707,7 @@ render_header('Stundenerfassung',$u);
                   <button class="btn small secondary" disabled title="Archiv: nur lesbar.">Speichern</button>
                 <?php else: ?>
                   <button form="<?php echo h($row_form_id); ?>" class="btn small secondary">Speichern</button>
+                  <?php if($row_selected && $msg==='updated'): ?><span class="badge ok">gespeichert</span><?php endif; ?>
                   <a class="btn small secondary" href="<?php echo h($bp); ?>/teacher/participation_new.php?<?php echo h(http_build_query(['class_id'=>$class_id,'subject_id'=>$subject_id,'lesson_id'=>$row_lesson_id])); ?>">Zur Mitarbeit</a>
                 <?php endif; ?>
                 <?php if($row_usage===0 && !$selectedClassReadonly): ?>
@@ -688,6 +750,23 @@ render_header('Stundenerfassung',$u);
       });
     }
   })();
+  function lessonRowVisible(el){
+    const tr=el.closest('tr');
+    return !tr || tr.offsetParent!==null;
+  }
+  function lessonAutoGrow(t){
+    t.style.height='auto';
+    t.style.height=(t.scrollHeight+2)+'px';
+  }
+  function lessonScrollTo(id){
+    const tr=document.getElementById(id);
+    if(!tr) return;
+    const reduce=window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    tr.scrollIntoView({behavior:reduce?'auto':'smooth',block:'center'});
+    tr.classList.remove('lesson-row-flash');
+    void tr.offsetWidth;
+    tr.classList.add('lesson-row-flash');
+  }
   function lessonBulkCheckboxes(){
     return Array.prototype.slice.call(document.querySelectorAll('.lesson-bulk-checkbox'));
   }
@@ -699,16 +778,69 @@ render_header('Stundenerfassung',$u);
     const btn=document.getElementById('lessonsBulkDeleteBtn');
     if(btn) btn.disabled=(checked.length===0);
     const selectAll=document.getElementById('lessonsSelectAll');
-    if(selectAll) selectAll.checked=(boxes.length>0 && checked.length===boxes.length);
+    // Compare against the visible rows only - collapsed (older) lessons
+    // are never part of "Alle markieren".
+    const visibleBoxes=boxes.filter(lessonRowVisible);
+    if(selectAll) selectAll.checked=(visibleBoxes.length>0 && visibleBoxes.every(cb=>cb.checked));
   }
   document.addEventListener('DOMContentLoaded',()=>{
     lessonBulkCheckboxes().forEach(cb=>cb.addEventListener('change',lessonBulkUpdateState));
     const selectAll=document.getElementById('lessonsSelectAll');
     if(selectAll){
       selectAll.addEventListener('change',()=>{
-        lessonBulkCheckboxes().forEach(cb=>{ cb.checked=selectAll.checked; });
+        // Only rows that are actually visible - never silently mark
+        // collapsed (older) lessons for deletion.
+        lessonBulkCheckboxes().forEach(cb=>{ cb.checked=selectAll.checked && lessonRowVisible(cb); });
         lessonBulkUpdateState();
       });
+    }
+    // Thema: grows with its text; Enter saves (like the former one-line
+    // field), Shift+Enter inserts a line break.
+    document.querySelectorAll('.lesson-topic-input').forEach(t=>{
+      lessonAutoGrow(t);
+      t.addEventListener('input',()=>lessonAutoGrow(t));
+      t.addEventListener('keydown',e=>{
+        if(e.key==='Enter' && !e.shiftKey && !e.isComposing){
+          e.preventDefault();
+          const f=t.form;
+          if(f){ if(f.requestSubmit) f.requestSubmit(); else f.submit(); }
+        }
+      });
+    });
+    const table=document.getElementById('lessonsTable');
+    const toggleOlder=document.getElementById('lessonsToggleOlder');
+    if(table && toggleOlder){
+      toggleOlder.addEventListener('click',()=>{
+        const hide=!table.classList.contains('hide-older');
+        table.classList.toggle('hide-older',hide);
+        toggleOlder.setAttribute('aria-expanded',hide?'false':'true');
+        toggleOlder.textContent=hide ? ('Ältere Stunden einblenden ('+toggleOlder.dataset.count+')') : 'Ältere Stunden ausblenden';
+        const hint=document.getElementById('lessonsOlderHint');
+        if(hint) hint.hidden=!hide;
+        if(hide){
+          lessonBulkCheckboxes().forEach(cb=>{ if(!lessonRowVisible(cb)) cb.checked=false; });
+          lessonBulkUpdateState();
+        } else {
+          table.querySelectorAll('.lesson-topic-input').forEach(lessonAutoGrow);
+        }
+        try{
+          const url=new URL(window.location.href);
+          if(hide) url.searchParams.delete('show_older'); else url.searchParams.set('show_older','1');
+          history.replaceState(null,'',url.toString());
+        }catch(err){}
+      });
+    }
+    const jumpToday=document.getElementById('lessonsJumpToday');
+    if(jumpToday){
+      jumpToday.addEventListener('click',()=>{
+        const target=document.getElementById(jumpToday.dataset.target);
+        if(target && table && target.offsetParent===null && toggleOlder) toggleOlder.click();
+        lessonScrollTo(jumpToday.dataset.target);
+      });
+    }
+    // After "Speichern" the redirect carries #lesson-<id>; centre that row.
+    if(location.hash && /^#lesson-\d+$/.test(location.hash)){
+      setTimeout(()=>lessonScrollTo(location.hash.slice(1)),60);
     }
     const bulkForm=document.getElementById('lessonsBulkDeleteForm');
     if(bulkForm){

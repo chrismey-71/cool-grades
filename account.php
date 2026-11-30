@@ -254,7 +254,7 @@ render_header('Konto',$u);
         <div class="settings-panel-title">Stundenkontext: rückwirkende Erfassung <span class="setting-impact">Erfassung</span></div>
         <label class="muted">Anzahl Tage rückwirkend</label>
         <input class="input" name="pref_lesson_lookback_days" type="number" min="1" max="60" value="<?php echo h((string)((int)($u['pref_lesson_lookback_days'] ?? 14) ?: 14)); ?>">
-        <div class="small muted settings-panel-note">Bestimmt, wie viele Tage in die Vergangenheit die Auswahl „Bestehende Stunde auswählen“ bei der Mitarbeit-Erfassung zurückreicht, damit auch später nachgetragene Einträge ihre Stunde noch finden. Wirkt nur auf diese Auswahlliste, nicht auf das Datumsfeld selbst.</div>
+        <div class="small muted settings-panel-note">Bestimmt, wie viele Tage in die Vergangenheit die Auswahl „Bestehende Stunde auswählen“ bei der Mitarbeit-Erfassung zurückreicht, damit auch später nachgetragene Einträge ihre Stunde noch finden. Derselbe Zeitraum bestimmt in der Stundenerfassung, welche älteren Stunden unter „Bisherige Stunden“ zunächst ausgeblendet sind. Auf das Datumsfeld selbst wirkt er nicht.</div>
       </div>
     </div>
     </div>

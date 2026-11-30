@@ -1357,6 +1357,25 @@ function _ensure_schema(PDO $pdo): void {
   }catch(Exception $e){ /* ignore */ }
 
   try{
+    // Stundenthema (lesson_sessions.topic) and "Kurze Beobachtung / Anlass"
+    // (participation_events.reason_text) were VARCHAR(255). In practice both
+    // hold several sentences (e.g. "Thema abgeschlossen. Reflexion des
+    // Rollenspiels. Ausblick. Hausübung ..."), so 255 characters was too
+    // tight - widened to TEXT. Neither column is part of an index, and the
+    // change only widens, so existing rows stay untouched. Checked via the
+    // current column type so it only ever runs once per install.
+    foreach([['lesson_sessions','topic'],['participation_events','reason_text']] as [$tbl,$colName]){
+      $st=$pdo->query("SHOW COLUMNS FROM `$tbl` LIKE '$colName'");
+      $col=$st ? $st->fetch() : false;
+      if($col && stripos((string)($col['Type'] ?? ''),'varchar')!==false){
+        $pdo->exec("ALTER TABLE `$tbl` MODIFY COLUMN `$colName` TEXT NULL");
+      }
+    }
+  }catch(Exception $e){
+    if(function_exists('app_log')) app_log('error','_ensure_schema: could not widen topic/reason_text to TEXT',['message'=>$e->getMessage()]);
+  }
+
+  try{
     // A mündliche Übung (§ 6 LBV) is a closed, prepared performance (e.g. a
     // Referat) that teachers must justify with a short written Rückmeldung
     // documenting how the grade was reached - unlike a mündliche Prüfung,
