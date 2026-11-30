@@ -12,6 +12,8 @@ require_once __DIR__.'/../lib/school_years.php';
 require_once __DIR__.'/../lib/schools.php';
 require_once __DIR__.'/../lib/lesson_unit_times.php';
 require_once __DIR__.'/../lib/seating_plans.php';
+require_once __DIR__.'/../lib/learning_feedback.php';
+require_once __DIR__.'/../lib/entry_ui.php';
 
 $u=require_role('teacher');
 $pdo=db();
@@ -50,6 +52,20 @@ if(isset($_GET['student_ids'])){
 }
 $selected_student_group_id=(int)($_GET['student_group_id'] ?? 0);
 
+if($class_id<=0 || $subject_id<=0){
+  // Ohne Klasse/Fach: dieselbe Auswahl wie in den anderen Erfassungsfenstern.
+  render_header('Mitarbeit',$u);
+  echo '<div class="grid"><div class="col-12"><div class="card pn-page">';
+  echo entry_mode_tabs('participation', $bp, 0, 0, 0);
+  echo entry_context_header([
+    'action'=>$bp.'/teacher/participation_new.php',
+    'choices'=>entry_class_subject_choices($pdo,(int)$u['id']),
+    'guardAttrs'=>teacher_assignment_guard_attrs($u),
+  ]);
+  echo '</div></div></div>';
+  render_footer();
+  exit;
+}
 $st=$pdo->prepare("SELECT * FROM classes WHERE id=?");
 $st->execute([$class_id]);
 $class=$st->fetch();
@@ -326,8 +342,14 @@ $errors=[];
 // Notice codes from redirects (e.g., from lesson.php)
 $notice_code=(string)($_GET['msg'] ?? '');
 $saved_count=(int)($_GET['saved_count'] ?? 0);
+$saved_relevance=assessment_relevance_normalize((string)($_GET['saved_relevance'] ?? 'graded'));
+$assessment_relevance='graded';
 if(isset($_GET['err']) && $_GET['err']!=='') $err=(string)$_GET['err'];
-if($saved_count>0) $msg='Gespeichert für '.$saved_count.' Schüler:in(nen).';
+if($saved_count>0){
+  $msg='Gespeichert für '.$saved_count.' Schüler:in(nen).';
+  if($saved_relevance==='formative') $msg='Als Lernrückmeldung gespeichert für '.$saved_count.' Schüler:in(nen) – zählt nicht für die Note.';
+  elseif($saved_relevance==='private') $msg='Als private Notiz gespeichert für '.$saved_count.' Schüler:in(nen) – nur für dich sichtbar.';
+}
 elseif($notice_code==='lesson_deleted') $msg='Stunde gelöscht. Du kannst nun eine andere Stunde auswählen oder eine neue Stunde anlegen.';
 elseif($selectedStudentGroup) $msg='Gruppe vorausgewählt: '.$selectedStudentGroup['name'];
 
@@ -405,6 +427,8 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
   $hw_id=(int)($_POST['homework_option_id'] ?? 0);
 
   $reason_text=trim($_POST['reason_text'] ?? '');
+  // Bewertungsrelevanz (Issue #4): Voreinstellung "zählt für die Note".
+  $assessment_relevance=assessment_relevance_normalize((string)($_POST['assessment_relevance'] ?? 'graded'));
 
   $sel_student_ids=$_POST['student_ids'] ?? [];
   $sel_criteria_ids=$_POST['criteria_ids'] ?? [];
@@ -432,7 +456,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     $preset=$selected_preset_id>0 ? find_participation_preset($pdo,(int)$u['id'],$selected_preset_id) : null;
     if($preset && (int)$preset['subject_id']!==$subject_id) $preset=null;
     if($selected_preset_id>0 && !$preset){
-      $err='Ausgewähltes Preset wurde nicht gefunden.';
+      $err='Die ausgewählte Vorlage wurde nicht gefunden.';
     } else {
       apply_participation_preset_to_request($preset['payload'] ?? []);
       $reason_id=(int)($_POST['reason_option_id'] ?? 0);
@@ -457,7 +481,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         $_POST['group_option_ids']=$sel_group_ids;
       }
       $preset_name_input=$preset ? (string)$preset['name'] : '';
-      if($preset) $msg='Preset angewendet: '.$preset_name_input;
+      if($preset) $msg='Vorlage angewendet: '.$preset_name_input;
     }
   }
 
@@ -467,7 +491,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
       $existing_preset=$selected_preset_id>0 ? find_participation_preset($pdo,(int)$u['id'],$selected_preset_id) : null;
       if($existing_preset && (int)$existing_preset['subject_id']!==$subject_id) $existing_preset=null;
       if(!$existing_preset){
-        $err='Bitte zuerst ein vorhandenes Preset auswählen.';
+        $err='Bitte zuerst eine vorhandene Vorlage auswählen.';
       } else {
         $update_preset_id=(int)$existing_preset['id'];
         if($preset_name_input==='') $preset_name_input=(string)$existing_preset['name'];
@@ -475,13 +499,13 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     }
     if($err===''){
       if($preset_name_input===''){
-        $err='Bitte einen Namen für das Preset eingeben.';
+        $err='Bitte einen Namen für die Vorlage eingeben.';
       } else {
         $payload=participation_preset_payload_from_request($_POST);
         $preset_name_input=participation_preset_name($preset_name_input);
         $selected_preset_id=save_participation_preset($pdo,(int)$u['id'],$subject_id,$preset_name_input,$payload,$update_preset_id);
         $presets=load_participation_presets($pdo,(int)$u['id'],$subject_id);
-        $msg=($form_action==='update_preset') ? 'Preset aktualisiert: '.$preset_name_input : 'Preset gespeichert: '.$preset_name_input;
+        $msg=($form_action==='update_preset') ? 'Vorlage aktualisiert: '.$preset_name_input : 'Vorlage gespeichert: '.$preset_name_input;
         app_log('info',($form_action==='update_preset') ? 'participation preset updated' : 'participation preset saved',[
           'teacher_id'=>(int)$u['id'],
           'subject_id'=>$subject_id,
@@ -507,8 +531,22 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
   }
   $sel_group_ids=array_values(array_unique(array_filter(array_map('intval',(array)$sel_group_ids), fn($v)=>$v>0)));
 
+  // Nur Werte übernehmen, die zu dieser Klasse bzw. zu den eigenen/zulässigen
+  // Auswahllisten gehören (Schutz gegen manipulierte Formulardaten).
+  $sel_student_ids=array_values(array_unique(array_filter(array_map('intval',(array)$sel_student_ids), fn($v)=>$v>0)));
+  $allowedOptionIds=static fn(array $rows): array => array_map('intval', array_column($rows,'id'));
+  $sel_criteria_ids=array_values(array_intersect(array_map('intval',(array)$sel_criteria_ids), $allowedOptionIds($criteria)));
+  $sel_perf_ids=array_values(array_intersect(array_map('intval',(array)$sel_perf_ids), $allowedOptionIds($perfs)));
+  $sel_group_ids=array_values(array_intersect($sel_group_ids, $allowedOptionIds($groups)));
+  if($social_id && !in_array((int)$social_id, $allowedOptionIds($socials), true)) $social_id=0;
+  if($phase_id && !in_array((int)$phase_id, $allowedOptionIds($phases), true)) $phase_id=0;
+  if($hw_id && !in_array((int)$hw_id, $allowedOptionIds($homeworks), true)) $hw_id=0;
+
   if($form_action==='save_entry' && $err===''){
     if(!$sel_student_ids) $err='Bitte mindestens eine/n Schüler:in auswählen.';
+    elseif(!class_has_all_students($pdo,$class_id,$sel_student_ids)) $err='Die Auswahl enthält Personen, die nicht zu dieser Klasse gehören. Bitte Seite neu laden.';
+    elseif($reason_id && $reason_label==='') $err='Der gewählte Grund ist nicht verfügbar. Bitte neu wählen.';
+    elseif($impact_id && $impact_label==='') $err='Der gewählte Eindruck ist nicht verfügbar. Bitte neu wählen.';
     elseif(!$reason_id) $err='Bitte Grund wählen.';
     elseif(!$impact_id) $err='Bitte Eindruck/Relevanz wählen.';
     elseif(!$sel_group_ids) $err='Bitte einen Beobachtungsbereich (kognitiver Fokus) wählen.';
@@ -531,8 +569,8 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     try{
       $ins=$pdo->prepare("INSERT INTO participation_events
         (student_id,teacher_id,class_id,subject_id,lesson_id,event_date,reason_option_id,reason_label,impact_option_id,rating,impact_kind,
-         social_form_option_id,phase_option_id,homework_option_id,reason_text,created_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+         social_form_option_id,phase_option_id,homework_option_id,reason_text,assessment_relevance,created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
       $linkC=$pdo->prepare("INSERT IGNORE INTO participation_event_criteria (event_id,criteria_id) VALUES (?,?)");
       $linkO=$pdo->prepare("INSERT IGNORE INTO participation_event_options (event_id,option_id) VALUES (?,?)");
 
@@ -541,7 +579,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
           (int)$sid,(int)$u['id'],$class_id,$subject_id,$lesson_id?:null,$date,
           $reason_id,$reason_label,$impact_id,$impact_label,$impact_kind,
           $social_id?:null,$phase_id?:null,$hw_id?:null,
-          $reason_text?:null,now_iso()
+          $reason_text?:null,$assessment_relevance,now_iso()
         ]);
         $eid=(int)$pdo->lastInsertId();
         foreach($sel_criteria_ids as $cid){ $linkC->execute([$eid,(int)$cid]); }
@@ -586,11 +624,26 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         'subject_id'=>$subject_id,
         'lesson_id'=>$lesson_id?:null,
         'count'=>count($sel_student_ids),
+        'assessment_relevance'=>$assessment_relevance,
       ]);
       $return_query=[
         'class_id'=>$class_id,
         'subject_id'=>$subject_id,
         'saved_count'=>count($sel_student_ids),
+      ];
+      if($assessment_relevance!=='graded') $return_query['saved_relevance']=$assessment_relevance;
+      // Für die nächste Person bleiben Anlass, Beobachtungsbereich,
+      // Leistungsart und Unterrichtskontext vorbelegt (gleiche Klasse, gleiches
+      // Fach, gleiche Stunde; höchstens 4 Stunden). Eindruck, Beobachtungstext,
+      // Kriterien und Schüler:innen werden bewusst nicht übernommen.
+      $_SESSION['pn_sticky'][$class_id.':'.$subject_id.':'.(int)$lesson_id]=[
+        't'=>time(),
+        'reason'=>(int)$reason_id,
+        'groups'=>array_values(array_map('intval',(array)$sel_group_ids)),
+        'perf'=>array_values(array_map('intval',(array)$sel_perf_ids)),
+        'social'=>(int)$social_id,
+        'phase'=>(int)$phase_id,
+        'homework'=>(int)$hw_id,
       ];
       if($lesson_id) $return_query['lesson_id']=$lesson_id;
       if($slot_map_str!=='') $return_query['slot_map']=$slot_map_str;
@@ -621,6 +674,24 @@ $checked_criteria = ($_SERVER['REQUEST_METHOD']==='POST') ? array_map('intval',(
 $checked_perf     = ($_SERVER['REQUEST_METHOD']==='POST') ? array_map('intval',(array)$sel_perf_ids) : [];
 $checked_groups   = ($_SERVER['REQUEST_METHOD']==='POST') ? array_map('intval',(array)$sel_group_ids) : [];
 $participation_form_dirty_initial = ($_SERVER['REQUEST_METHOD']==='POST');
+
+// Vorbelegung aus dem letzten gespeicherten Eintrag (siehe Speichern oben).
+$pn_sticky_key=$class_id.':'.$subject_id.':'.(int)$lesson_id;
+if(isset($_GET['fresh'])) unset($_SESSION['pn_sticky'][$pn_sticky_key]);
+$pn_sticky=null;
+if($_SERVER['REQUEST_METHOD']!=='POST' && !empty($_SESSION['pn_sticky'][$pn_sticky_key]) && is_array($_SESSION['pn_sticky'][$pn_sticky_key])){
+  $pn_candidate=$_SESSION['pn_sticky'][$pn_sticky_key];
+  if(time()-(int)($pn_candidate['t'] ?? 0) < 4*3600) $pn_sticky=$pn_candidate;
+}
+if($pn_sticky){
+  $checked_groups=array_map('intval',(array)($pn_sticky['groups'] ?? []));
+  $checked_perf=array_map('intval',(array)($pn_sticky['perf'] ?? []));
+}
+$sel_reason   = $pn_sticky ? (int)($pn_sticky['reason'] ?? 0)   : (int)($_POST['reason_option_id'] ?? 0);
+$sel_social   = $pn_sticky ? (int)($pn_sticky['social'] ?? 0)   : (int)($_POST['social_form_option_id'] ?? 0);
+$sel_phase    = $pn_sticky ? (int)($pn_sticky['phase'] ?? 0)    : (int)($_POST['phase_option_id'] ?? 0);
+$sel_homework = $pn_sticky ? (int)($pn_sticky['homework'] ?? 0) : (int)($_POST['homework_option_id'] ?? 0);
+$sel_impact   = (int)($_POST['impact_option_id'] ?? 0);
 $lesson_entry_counts_by_lesson = [];
 $lesson_ids_for_entry_counts = [];
 foreach($recent_lessons as $recent_lesson){
@@ -671,8 +742,8 @@ $context_section_open = (int)($_POST['social_form_option_id'] ?? 0)>0
 $group_section_open = !empty($checked_groups) || $_SERVER['REQUEST_METHOD']==='POST';
 $details_section_open = !empty($checked_criteria);
 $students_section_open = !empty($checked_students);
-$current_reason_id=(int)($_POST['reason_option_id'] ?? 0);
-$current_phase_id=(int)($_POST['phase_option_id'] ?? 0);
+$current_reason_id=$sel_reason;
+$current_phase_id=$sel_phase;
 $current_impact_id=(int)($_POST['impact_option_id'] ?? 0);
 $current_suggested_mode=participation_pedagogical_mode_suggestion($reasons,$phases,$current_reason_id,$current_phase_id);
 $current_impact_label='';
@@ -695,46 +766,78 @@ if($lesson && !empty($lesson['lesson_date'])){
 $event_date_locked = ($lesson && !empty($lesson['lesson_date'])) || $create_lesson_active;
 
 render_header('Mitarbeit',$u);
+
+// Neuer Aufbau (Usability-Überarbeitung): zuerst die Person, dann Eindruck,
+// Anlass und Beobachtungsbereich als große Antipp-Flächen; alles Seltene
+// liegt eingeklappt unter "Details". Am Desktop stehen Sitzplan und Eintrag
+// nebeneinander, am Smartphone öffnet sich der Eintrag als Fenster von unten.
+// Feldnamen, IDs und die Server-Logik sind unverändert.
+$pn_reason_usage=[];
+try{
+  $st=$pdo->prepare("SELECT reason_option_id, COUNT(*) AS c FROM participation_events WHERE teacher_id=? AND subject_id=? AND reason_option_id IS NOT NULL GROUP BY reason_option_id");
+  $st->execute([(int)$u['id'],$subject_id]);
+  foreach($st->fetchAll() as $row) $pn_reason_usage[(int)$row['reason_option_id']]=(int)$row['c'];
+}catch(Throwable $e){ $pn_reason_usage=[]; }
+$pn_reasons=array_values($reasons);
+$pn_reason_pos=[]; foreach($pn_reasons as $i=>$o) $pn_reason_pos[(int)$o['id']]=$i;
+usort($pn_reasons,function($a,$b) use($pn_reason_usage,$pn_reason_pos){
+  $ua=$pn_reason_usage[(int)$a['id']] ?? 0; $ub=$pn_reason_usage[(int)$b['id']] ?? 0;
+  if($ua!==$ub) return $ub<=>$ua;
+  return ($pn_reason_pos[(int)$a['id']] ?? 0) <=> ($pn_reason_pos[(int)$b['id']] ?? 0);
+});
+$pn_reason_top=6;
+$pn_impact_parts=function(string $label): array {
+  if(preg_match('/^(.*?)\s*\(([^()]{1,4})\)\s*$/u',$label,$m)) return [trim($m[2]), trim($m[1])];
+  return ['', $label];
+};
+$pn_short_lesson=function(array $ls): string {
+  $d=(string)($ls['lesson_date'] ?? '');
+  $txt=$d!=='' ? date('d.m.', strtotime($d)) : '';
+  if(!empty($ls['lesson_unit'])) $txt.=' · UE '.$ls['lesson_unit'];
+  elseif(!empty($ls['start_time'])) $txt.=' · '.substr((string)$ls['start_time'],0,5);
+  if(!empty($ls['room'])) $txt.=' · '.$ls['room'];
+  $topic=trim(preg_replace('/\s+/u',' ',(string)($ls['topic'] ?? '')));
+  if($topic!==''){
+    if(function_exists('mb_strlen') && mb_strlen($topic,'UTF-8')>48) $topic=rtrim(mb_substr($topic,0,46,'UTF-8')).' …';
+    $txt.=' · '.$topic;
+  }
+  return $txt;
+};
+$can_delete_lesson=false;
+if($lesson_id){
+  $st=$pdo->prepare("SELECT COUNT(*) FROM participation_events WHERE lesson_id=?");
+  $st->execute([(int)$lesson_id]);
+  $can_delete_lesson=((int)$st->fetchColumn()===0);
+}
+$pn_details_open = $_SERVER['REQUEST_METHOD']==='POST' && ($checked_criteria || $checked_perf || $sel_social || $sel_phase || $sel_homework || $preset_name_input!=='' || ((string)($_POST['create_lesson'] ?? '')==='1'));
+$pn_open_sheet = $_SERVER['REQUEST_METHOD']==='POST' && !empty($checked_students);
 ?>
-<div class="grid"><div class="col-12"><div class="card">
-  <h1>Mitarbeit erfassen</h1>
-  <div class="muted">Klasse: <b><?php echo h($class['name']); ?></b> · Fach: <b><?php echo h($subject['code']); ?></b>
-    <?php if($lesson): ?> · Stunde: <b><?php echo h($lesson_label($lesson)); ?></b><?php endif; ?>
-  </div>
-  <?php if($simple_entry_mode): ?>
-    <div class="card" style="margin-top:10px;border-color:#cfe5ff;background:#eef6ff">
-      <b>Vereinfachte Eingabe aktiv</b><br>
-      Es wird nur die Alltagsebene der Mitarbeitserfassung angezeigt: Datum, Grund/Anlass, Eindruck/Relevanz, Beobachtungsbereich, Leistungsart, Unterrichtskontext, kurze Beobachtung und Schüler:innen. Die fachliche Tiefe mit Detailkriterien bleibt ausgeblendet.
-      <div class="small muted" style="margin-top:6px">
-        Einstellung ändern:
-        <a href="<?php echo h($bp); ?>/account.php#account-pref-simple-participation">Konto → Vereinfachte Eingabe bei Mitarbeit</a>
-      </div>
-    </div>
-  <?php else: ?>
-    <div class="card" style="margin-top:10px;border-color:#e2e8f0;background:#f8fafc">
-      <b>Vereinfachte Eingabe verfügbar</b><br>
-      Wenn du im Unterricht weniger Detailfelder sehen möchtest, kannst du die vereinfachte Mitarbeitserfassung im Konto aktivieren.
-      <div class="small muted" style="margin-top:6px">
-        Einstellung ändern:
-        <a href="<?php echo h($bp); ?>/account.php#account-pref-simple-participation">Konto → Vereinfachte Eingabe bei Mitarbeit</a>
-      </div>
-    </div>
-  <?php endif; ?>
-  <?php if(legal_hints_enabled($u)): ?>
-    <details class="accordion" style="margin-top:10px">
-      <summary>
-        <span class="acc-title" title="<?php echo h(participation_summary_tooltip()); ?>" style="cursor:help"><?php echo h(participation_summary_ref()); ?></span>
-      </summary>
-      <div class="acc-body">
-        <?php echo participation_summary(); ?>
-      </div>
-    </details>
-  <?php endif; ?>
+<div class="grid"><div class="col-12"><div class="card pn-page">
+  <?php echo entry_mode_tabs('participation', $bp, (int)$class_id, (int)$subject_id, (int)$lesson_id); ?>
+
+  <?php
+    $pn_lbv_html='';
+    if(legal_hints_enabled($u)){
+      $pn_lbv_html='<details class="pn-lbv"><summary title="'.h(participation_summary_tooltip()).'">'.h(participation_summary_ref()).'</summary><div class="pn-lbv-body">'.participation_summary().'</div></details>';
+    }
+    $pn_links=[];
+    if($lesson_id) $pn_links[]=['Zur Stunde',$bp.'/teacher/lesson.php?lesson_id='.(int)$lesson_id];
+    $pn_links[]=['Einträge',$bp.'/teacher/participation_list.php?'.http_build_query(['class_id'=>$class_id,'subject_id'=>$subject_id])];
+    echo entry_context_header([
+      'action'=>$bp.'/teacher/participation_new.php',
+      'class'=>$class,'subject'=>$subject,
+      'sub'=>$lesson ? $pn_short_lesson($lesson) : ('Ohne Stunde · '.date('d.m.Y', strtotime($event_date_value))),
+      'subTitle'=>$lesson ? $lesson_label($lesson) : '',
+      'links'=>$pn_links,
+      'extraHtml'=>$pn_lbv_html,
+      'choices'=>entry_class_subject_choices($pdo,(int)$u['id']),
+      'guardAttrs'=>teacher_assignment_guard_attrs($u),
+    ]);
+  ?>
 
   <?php if($notice_code==='exists'): ?><div class="flash info">Diese Stunde existiert bereits – du bearbeitest den vorhandenen Slot.</div><?php endif; ?>
-
   <?php if($notice_code==='multi' && $slot_links): ?>
-    <div class="card" style="margin-top:10px;border-color:#cfe5ff;background:#eef6ff">
+    <div class="flash info">
       Mehrfach-UE angelegt/gefunden. Schnell wechseln:
       <span style="display:inline-flex;gap:8px;flex-wrap:wrap;margin-left:8px;vertical-align:middle">
         <?php foreach($slot_links as $ue=>$id): ?>
@@ -743,473 +846,73 @@ render_header('Mitarbeit',$u);
       </span>
     </div>
   <?php endif; ?>
-
-  <?php if($msg): ?><div class="flash success"><?php echo h($msg); ?></div><?php endif; ?>
+  <?php if($msg): ?><div data-entry-toast="<?php echo h($msg); ?>" hidden></div><?php endif; ?>
   <?php if($err): ?><div class="flash error"><?php echo h($err); ?></div><?php endif; ?>
 
-  <?php
-    // Allow deleting a lesson slot only when there are no participation entries linked.
-    $can_delete_lesson=false;
-    if($lesson_id){
-      $st=$pdo->prepare("SELECT COUNT(*) FROM participation_events WHERE lesson_id=?");
-      $st->execute([(int)$lesson_id]);
-      $can_delete_lesson=((int)$st->fetchColumn()===0);
-    }
-  ?>
-
-  <?php if($lesson_id && $lesson && $can_delete_lesson): ?>
-    <div class="card" style="margin-top:10px;border-color:#ffe3b0;background:#fff6e6">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-        <div>
-          <b>Hinweis:</b> Zu dieser Stunde sind noch keine Einträge gespeichert.
-          Du kannst sie daher löschen (falls du dich vertippt hast).
-        </div>
-        <form method="post" action="<?php echo h($bp); ?>/teacher/lesson_delete.php" onsubmit="return confirm('Diese Stunde wirklich löschen?');" style="margin:0">
-          <?php echo csrf_input(); ?>
-          <input type="hidden" name="lesson_id" value="<?php echo (int)$lesson_id; ?>">
-          <input type="hidden" name="return" value="<?php echo h($bp.'/teacher/participation_new.php?'.http_build_query([
-            'class_id'=>$class_id,
-            'subject_id'=>$subject_id,
-            'msg'=>'lesson_deleted',
-          ])); ?>">
-          <button class="btn danger small">Stunde löschen</button>
-        </form>
-      </div>
-    </div>
-  <?php endif; ?>
-
-  <form method="post" id="participationForm" style="margin-top:10px" <?php echo dirty_form_attrs($participation_form_dirty_initial); ?>>
+  <form method="post" id="participationForm" class="pn-layout" novalidate data-open-sheet="<?php echo $pn_open_sheet?'1':'0'; ?>" <?php echo dirty_form_attrs($participation_form_dirty_initial); ?>>
     <?php echo csrf_input(); ?>
     <input type="hidden" name="auto_action" id="autoAction" value="">
     <input type="hidden" name="class_id" value="<?php echo (int)$class_id; ?>">
     <input type="hidden" name="subject_id" value="<?php echo (int)$subject_id; ?>">
+    <?php if($lesson_id): ?><input type="hidden" name="fixed_lesson_id" value="<?php echo (int)$lesson_id; ?>"><?php endif; ?>
 
-    <?php if($lesson_id): ?>
-      <input type="hidden" name="fixed_lesson_id" value="<?php echo (int)$lesson_id; ?>">
-    <?php endif; ?>
-
-    <?php
-      // Each of the 9 blocks below (8 named tiles plus the fixed "core"
-      // Datum/Grund/Eindruck block) is captured into its own buffer instead
-      // of being echoed directly, so they can be printed afterwards in the
-      // teacher's saved drag-and-drop order. Nothing about a tile's own
-      // markup/logic changes — only where its output ends up.
-      ob_start();
-    ?>
-    <?php if(!$simple_entry_mode): ?>
-    <?php accordion_section_start($compact_forms, 'Stundenkontext (optional)', $hours_section_open, 'margin-top:12px', '', 'contrast-panel section-hours', participation_tile_drag_handle()); ?>
-    <fieldset class="multi-field contrast-panel section-hours" style="<?php echo $compact_forms?'margin-top:0':'margin-top:12px'; ?>">
-      <?php if(!$compact_forms): ?><legend><?php echo participation_tile_drag_handle(); ?>Stundenkontext (optional)</legend><?php endif; ?>
-
-      <?php if($lesson_id && $lesson): ?>
-        <div class="muted">Verknüpft mit: <b><?php echo h($lesson_label($lesson)); ?></b><?php if(($lesson['source'] ?? 'manual')==='webuntis'): ?> <span class="small muted">(aus WebUntis übernommen)</span><?php endif; ?></div>
-        <div class="small muted" style="margin-top:6px">Tipp: Stunde (Thema/UE) verwaltest du unter <a href="<?php echo h($bp); ?>/teacher/lesson.php?lesson_id=<?php echo (int)$lesson_id; ?>">Stundenerfassung</a>.</div>
-      <?php else: ?>
-        <div class="row" style="align-items:end">
-          <div style="flex:1">
-            <label class="muted">Bestehende Stunde auswählen</label>
-            <select class="input" name="lesson_id" id="lessonSelect">
-              <option value="0">– keine Verknüpfung –</option>
-              <?php foreach($recent_lessons as $ls): ?>
-                <?php
-                  $txt=$lesson_label($ls);
-                  $is_selected = isset($_POST['lesson_id'])
-                    ? ((int)$_POST['lesson_id']===(int)$ls['id'])
-                    : ($suggested_lesson_id>0 && $suggested_lesson_id===(int)$ls['id']);
-                ?>
-                <option value="<?php echo (int)$ls['id']; ?>" data-date="<?php echo h($ls['lesson_date']); ?>" data-subgroup="<?php echo h(strtolower((string)($ls['webuntis_subgroup'] ?? ''))); ?>" <?php echo $is_selected?'selected':''; ?>><?php echo h($txt); ?><?php echo ($ls['source'] ?? 'manual')==='webuntis' ? ' (WebUntis)' : ''; ?></option>
-              <?php endforeach; ?>
-            </select>
-            <?php if($suggested_lesson_id>0 && !isset($_POST['lesson_id'])): ?>
-              <div class="small muted" style="margin-top:6px">Vorschlag auf Basis der heutigen WebUntis-Stunde – du kannst eine andere Stunde wählen oder die Verknüpfung entfernen.</div>
-            <?php endif; ?>
-            <div class="small muted" style="margin-top:6px">Oder du legst hier direkt eine neue Stunde an (ohne extra Seite).</div>
-          </div>
-          <div style="flex:0 0 auto">
-            <label class="muted" style="display:flex;gap:10px;align-items:center">
-              <input type="checkbox" name="create_lesson" value="1" id="createLessonToggle" <?php echo (isset($_POST['create_lesson']) && (string)$_POST['create_lesson']==='1')?'checked':''; ?>>
-              <span><b>Neue Stunde anlegen</b></span>
-            </label>
-          </div>
-        </div>
-
-        <div id="createLessonFields" style="margin-top:10px;<?php echo (isset($_POST['create_lesson']) && (string)$_POST['create_lesson']==='1')?'':'display:none'; ?>">
-          <div class="row" style="align-items:end">
-            <div>
-              <label class="muted">Datum</label>
-              <input class="input" type="date" name="lesson_date" value="<?php echo h($_POST['lesson_date'] ?? date('Y-m-d')); ?>">
-            </div>
-            <div>
-              <label class="muted">UE/Stunde</label>
-              <input class="input" type="number" min="1" max="12" name="lesson_unit" id="lessonUnit" placeholder="z.B. 3" value="<?php echo h($_POST['lesson_unit'] ?? ''); ?>">
-              <?php if($ue_legend): ?><div class="small muted" style="margin-top:4px;max-width:280px"><?php echo h($ue_legend); ?></div><?php endif; ?>
-            </div>
-            <div style="flex:1">
-              <label class="muted">Thema (optional)</label>
-              <input class="input" name="topic" placeholder="z.B. Arbeitsvertrag" value="<?php echo h($_POST['topic'] ?? ''); ?>">
-            </div>
-          </div>
-        </div>
-      <?php endif; ?>
-    </fieldset>
-    <?php accordion_section_end($compact_forms); ?>
-    <?php endif; ?>
-    <?php $tile_hours = ob_get_clean(); ob_start(); ?>
-
-    <?php if(!$simple_entry_mode): ?>
-    <?php if(!$compact_forms): ?><div style="height:12px"></div><?php endif; ?>
-    <?php accordion_section_start($compact_forms, 'Preset (ohne Stunde, Datum und Schüler:innen)', $preset_section_open, 'margin-top:12px', '', 'contrast-panel section-preset', participation_tile_drag_handle()); ?>
-    <fieldset class="multi-field contrast-panel section-preset" style="<?php echo $compact_forms?'margin-top:0':''; ?>">
-      <?php if(!$compact_forms): ?><legend><?php echo participation_tile_drag_handle(); ?>Preset (ohne Stunde, Datum und Schüler:innen)</legend><?php endif; ?>
-      <div class="row" style="align-items:end">
-        <div style="flex:1 1 280px">
-          <label class="muted">Gespeichertes Preset</label>
-          <select class="input" name="preset_id" id="presetSelect">
-            <option value="0">– Preset wählen –</option>
-            <?php foreach($presets as $preset): ?>
-              <option value="<?php echo (int)$preset['id']; ?>" <?php echo $selected_preset_id===(int)$preset['id']?'selected':''; ?>>
-                <?php echo h($preset['name']); ?>
-              </option>
-            <?php endforeach; ?>
-          </select>
-        </div>
-        <div style="flex:0 0 auto">
-          <label class="muted">&nbsp;</label>
-          <button class="btn secondary" name="action" value="apply_preset" formnovalidate>Preset anwenden</button>
-        </div>
-      </div>
-      <div class="preset-save-panel">
-        <div style="flex:1 1 260px">
-          <label class="muted">Presetname</label>
-          <input class="input" name="preset_name" value="<?php echo h($preset_name_input); ?>" maxlength="120" placeholder="z.B. Reflexion mit Begriffen">
-          <div class="small muted" style="margin-top:5px">Erst Grund, Eindruck, Beobachtungsbereich, Leistungsart und Details ausfüllen oder ändern – danach hier als Preset speichern.</div>
-        </div>
-        <div class="preset-save-actions">
-          <button class="btn preset-save-new" name="action" value="save_preset" formnovalidate>Als neues Preset speichern</button>
-          <button class="btn secondary preset-update-existing" name="action" value="update_preset" formnovalidate <?php echo $selected_preset_id>0?'':'disabled'; ?> title="<?php echo $selected_preset_id>0?'Aktualisiert das ausgewählte Preset mit der aktuellen Formularauswahl.':'Bitte zuerst ein Preset auswählen und anwenden.'; ?>">
-            Ausgewähltes Preset aktualisieren
-          </button>
-        </div>
-      </div>
-      <div class="small muted" style="margin-top:6px">Ein Preset füllt typische Felder erst nach Klick auf „Preset anwenden“. Gespeichert werden Grund, Eindruck, Beobachtungsbereich, Leistungsart, Sozialform, Unterrichtsphase, Hausübung, kurze Beobachtung und Kriterien. Stunde, Datum und Schüler:innen bleiben bewusst außen vor. Presets gelten pro Fach, nicht pro Klasse.</div>
-    </fieldset>
-    <?php accordion_section_end($compact_forms); ?>
-    <?php endif; ?>
-    <?php $tile_preset = ob_get_clean(); ob_start(); ?>
-
-    <fieldset class="multi-field contrast-panel section-core" style="margin-top:12px">
-      <legend><?php echo participation_tile_drag_handle(); ?>Datum, Grund/Anlass &amp; Eindruck/Relevanz</legend>
-    <div class="row">
-      <div>
-        <label class="muted">Datum</label>
-        <input class="input" type="date" <?php echo $event_date_locked?'':'name="event_date"'; ?> id="eventDate" value="<?php echo h($event_date_value); ?>" <?php echo $event_date_locked?'disabled aria-disabled="true" data-lesson-locked="1"':''; ?>>
-        <input type="hidden" name="event_date" id="eventDateHidden" value="<?php echo h($event_date_value); ?>" <?php echo $event_date_locked?'':'disabled'; ?>>
-        <div id="eventDateLockHint" class="small muted" style="margin-top:5px;<?php echo $event_date_locked?'':'display:none'; ?>">
-          Datum wird aus dem Stundenkontext übernommen.
-        </div>
-      </div>
-
-      <div>
-        <label class="muted">Grund/Anlass</label>
-        <select class="input" name="reason_option_id" id="reasonSelect" required>
-          <option value="0">Bitte wählen…</option>
-          <?php foreach($reasons as $o): ?>
-            <?php
-              $suggest_ids=participation_observation_group_ids_from_reason_and_criteria($groups,(string)$o['label'],[],[],2);
-              $pedagogical_suggest=participation_reason_mode_normalize((string)($o['pedagogical_hint_mode'] ?? 'auto'));
-              if($pedagogical_suggest==='auto'){
-                $pedagogical_suggest=participation_pedagogical_mode_suggestion_from_labels((string)$o['label'], '');
-              }
-            ?>
-            <option value="<?php echo (int)$o['id']; ?>" data-auto-suggest="<?php echo h(implode(',',$suggest_ids)); ?>" data-suggest-mode="<?php echo h($pedagogical_suggest); ?>" <?php echo (isset($_POST['reason_option_id']) && (int)$_POST['reason_option_id']===(int)$o['id'])?'selected':''; ?>><?php echo h($o['label']); ?></option>
-          <?php endforeach; ?>
-        </select>
-        <div class="small muted hint">Bezeichnungen anpassen: <a href="<?php echo h($bp); ?>/teacher/options.php?type=reason&amp;subject_id=<?php echo (int)$subject_id; ?>">Picklisten</a></div>
-      </div>
-
-      <div>
-        <label class="muted">Eindruck/Relevanz</label>
-        <select class="input" name="impact_option_id" id="impactSelect" required>
-          <option value="0">Bitte wählen…</option>
-          <?php foreach($impacts as $o): ?>
-            <?php $impact_kind=participation_impact_kind_from_option($o); ?>
-            <option value="<?php echo (int)$o['id']; ?>" data-impact-kind="<?php echo h($impact_kind); ?>" <?php echo (isset($_POST['impact_option_id']) && (int)$_POST['impact_option_id']===(int)$o['id'])?'selected':''; ?>><?php echo h($o['label']); ?></option>
-          <?php endforeach; ?>
-        </select>
-      </div>
-      </div>
-      <div id="pedagogicalHintBox" class="flash <?php echo $current_hint['level']==='error' ? 'error' : 'info'; ?>" style="margin-top:10px">
-        <?php echo h($current_hint['text']); ?>
-      </div>
-    </fieldset>
-    <?php $tile_core = ob_get_clean(); ob_start(); ?>
-
-    <?php if(!$compact_forms): ?><div style="height:12px"></div><?php endif; ?>
-    <?php accordion_section_start($compact_forms, 'Leistungsart (Mehrfach)', $performance_section_open, 'margin-top:12px', '', 'contrast-panel section-performance', participation_tile_drag_handle()); ?>
-    <fieldset class="multi-field contrast-panel section-performance" style="<?php echo $compact_forms?'margin-top:0':''; ?>">
-      <?php if(!$compact_forms): ?><legend><?php echo participation_tile_drag_handle(); ?>Leistungsart (Mehrfach)</legend><?php endif; ?>
-      <div class="multi-grid">
-        <?php foreach($perfs as $o): ?>
-          <label class="multi-item">
-            <input type="checkbox" name="performance_option_ids[]" value="<?php echo (int)$o['id']; ?>" <?php echo in_array((int)$o['id'],$checked_perf,true)?'checked':''; ?>>
-            <span><?php echo h($o['label']); ?></span>
-          </label>
-        <?php endforeach; ?>
-      </div>
-      <div class="small muted hint">Bezeichnungen anpassen: <a href="<?php echo h($bp); ?>/teacher/options.php?type=performance&amp;subject_id=<?php echo (int)$subject_id; ?>">Picklisten</a></div>
-      <div class="small muted hint">Die Leistungsart beschreibt, welche Form der Leistung beobachtet wurde. Die Auswahl erscheint später in Auswertung und PDF, löst aber keine Beurteilung aus.</div>
-    </fieldset>
-    <?php accordion_section_end($compact_forms); ?>
-    <?php $tile_performance = ob_get_clean(); ob_start(); ?>
-
-    <div style="height:12px"></div>
-    <details class="accordion contrast-panel section-context" <?php echo $context_section_open?'open':''; ?> style="margin-top:12px">
-      <summary><span class="acc-title-group"><?php echo participation_tile_drag_handle(); ?><span class="acc-title">Unterrichtskontext</span></span></summary>
-      <div class="acc-body">
-        <fieldset class="multi-field contrast-panel section-context" style="margin-top:0">
-          <legend>Unterrichtskontext</legend>
-          <div class="row">
-            <div>
-              <label class="muted">Sozialform</label>
-              <select class="input" name="social_form_option_id">
-                <option value="0">–</option>
-                <?php foreach($socials as $o): ?>
-                  <option value="<?php echo (int)$o['id']; ?>" <?php echo (isset($_POST['social_form_option_id']) && (int)$_POST['social_form_option_id']===(int)$o['id'])?'selected':''; ?>><?php echo h($o['label']); ?></option>
-                <?php endforeach; ?>
-              </select>
-            </div>
-            <div>
-              <label class="muted">Unterrichtsphase</label>
-              <select class="input" name="phase_option_id" id="phaseSelect">
-                <option value="0">–</option>
-                <?php foreach($phases as $o): ?>
-                  <?php $phase_suggest=participation_pedagogical_mode_suggestion_from_labels('', (string)$o['label']); ?>
-                  <option value="<?php echo (int)$o['id']; ?>" data-suggest-mode="<?php echo h($phase_suggest); ?>" <?php echo (isset($_POST['phase_option_id']) && (int)$_POST['phase_option_id']===(int)$o['id'])?'selected':''; ?>><?php echo h($o['label']); ?></option>
-                <?php endforeach; ?>
-              </select>
-            </div>
-            <div>
-              <label class="muted">Hausübung-Status</label>
-              <select class="input" name="homework_option_id">
-                <option value="0">–</option>
-                <?php foreach($homeworks as $o): ?>
-                  <option value="<?php echo (int)$o['id']; ?>" <?php echo (isset($_POST['homework_option_id']) && (int)$_POST['homework_option_id']===(int)$o['id'])?'selected':''; ?>><?php echo h($o['label']); ?></option>
-                <?php endforeach; ?>
-              </select>
-            </div>
-          </div>
-
-          <div style="height:12px"></div>
-          <label class="muted">Kurze Beobachtung / Anlass</label>
-          <textarea class="input" name="reason_text" rows="3" <?php echo $simple_entry_mode?'required':''; ?> placeholder="z.B. Fallbeispiel nachvollziehbar erklärt."><?php echo h($_POST['reason_text'] ?? ''); ?></textarea>
-          <div class="small muted" style="margin-top:6px">
-            <?php if($simple_entry_mode): ?>
-              Die vereinfachte Eingabe dokumentiert die laufende Beobachtung mit Anlass, Beobachtungsbereich und Leistungsart. Die fachliche Tiefe mit Detailkriterien bleibt verborgen, damit die Erfassung im Unterricht schneller bleibt.
-            <?php else: ?>
-              Kurz und alltagsnah dokumentieren. Wenn du fachlich genauer festhalten möchtest, nutze darunter die optionalen fachlichen Details.
-            <?php endif; ?>
-          </div>
-        </fieldset>
-      </div>
-    </details>
-    <?php $tile_context = ob_get_clean(); ob_start(); ?>
-
-    <?php if(!$compact_forms): ?><div style="height:12px"></div><?php endif; ?>
-    <?php accordion_section_start($compact_forms, 'Beobachtungsbereich', $group_section_open, 'margin-top:12px', '', 'contrast-panel section-context', participation_tile_drag_handle()); ?>
-    <fieldset class="multi-field contrast-panel section-context" style="<?php echo $compact_forms?'margin-top:0':''; ?>">
-      <?php if(!$compact_forms): ?><legend><?php echo participation_tile_drag_handle(); ?>Beobachtungsbereich</legend><?php endif; ?>
-      <div class="axis-block axis-block-1">
-        <div class="small muted" style="margin-bottom:8px">Kognitiver Fokus – bitte genau einen wählen:</div>
-        <div class="axis-btn-row axis-btn-row-stepped">
-          <?php foreach($groupsAxis1 as $o): $oid=(int)$o['id']; $inputId='obs_axis1_'.$oid; ?>
-            <div class="axis-btn-item">
-              <input class="groupAxisRadio axis-btn-input" type="radio" id="<?php echo h($inputId); ?>" name="group_axis1_id" value="<?php echo $oid; ?>" required <?php echo in_array($oid,$checked_groups,true)?'checked':''; ?>>
-              <label class="axis-btn" for="<?php echo h($inputId); ?>"><?php echo h($o['label']); ?></label>
-            </div>
-          <?php endforeach; ?>
-        </div>
-      </div>
-      <div class="small muted" style="margin-top:10px">
-        <?php if($simple_entry_mode): ?>
-          Beschreibt den kognitiven Schwerpunkt der Beobachtung (z.B. Verstehen oder Anwenden). Methoden-, Sozial- und Selbstkompetenz-Beobachtungen erfasst du separat über „Kompetenz-Beobachtung“ im Dashboard.
-        <?php else: ?>
-          Beschreibt den kognitiven Schwerpunkt der Beobachtung (z.B. Verstehen oder Anwenden). Die feineren fachlichen Kriterien bleiben unten verfügbar und sind nur bei Bedarf nötig. Methoden-, Sozial- und Selbstkompetenz-Beobachtungen erfasst du separat über „Kompetenz-Beobachtung“ im Dashboard.
-        <?php endif; ?>
-      </div>
-      <details class="accordion bloom-hint" style="margin-top:10px">
-        <summary><span class="acc-title">ℹ️ Bezug zur Lernzieltaxonomie nach Bloom</span></summary>
-        <div class="acc-body muted">
-          <p style="margin:0 0 8px 0">Die vier Bereiche fassen die sechs Stufen der (revidierten) Bloom’schen Taxonomie zu beobachtbaren Kategorien zusammen:</p>
-          <ul style="margin:0;padding-left:18px">
-            <li><strong>Verstehen / Erfassen</strong> – Erinnern &amp; Verstehen</li>
-            <li><strong>Anwenden / Transfer</strong> – Anwenden &amp; Analysieren</li>
-            <li><strong>Argumentieren / Erklären</strong> – Bewerten</li>
-            <li><strong>Gestalten / Eigene Lösung</strong> – Erschaffen</li>
-          </ul>
-        </div>
-      </details>
-    </fieldset>
-    <?php accordion_section_end($compact_forms); ?>
-    <?php $tile_groups = ob_get_clean(); ob_start(); ?>
-
-    <?php if(!$simple_entry_mode): ?>
-    <div style="height:14px"></div>
-    <?php $criteria_selected_total=count($checked_criteria); ?>
-    <details class="accordion contrast-panel section-criteria" <?php echo $details_section_open?'open':''; ?>>
-      <summary>
-        <span class="acc-title-group"><?php echo participation_tile_drag_handle(); ?><span class="acc-title">Kriterien</span> <span class="badge">optional</span></span>
-        <span class="acc-meta"><?php if($criteria_selected_total>0): ?><span class="badge"><?php echo (int)$criteria_selected_total; ?> ausgewählt</span><?php endif; ?></span>
-      </summary>
-      <div class="acc-body">
-        <fieldset class="multi-field contrast-panel section-criteria" style="margin-top:0">
-          <legend>Kriterien <span class="badge">optional</span></legend>
-          <div class="muted">Nur falls dir bei der ausgewählten Person konkret etwas aufgefallen ist. Ohne Auswahl wird einfach nichts gespeichert – für Auswertung und Abschlussbeurteilung reichen Grund, Eindruck und Beobachtungsbereich oben völlig aus. Eigene Kriterien-Sets kannst du unter <a href="<?php echo h($bp); ?>/teacher/criteria.php">Kriterien</a> anlegen oder pflegen, auch welche deaktivieren/archivieren. Aggregierte Auswertung je Schüler:in: <a href="<?php echo h($bp); ?>/teacher/criteria_profile.php?<?php echo h(http_build_query(['class_id'=>$class_id,'subject_id'=>$subject_id])); ?>">Kriterien-Profil</a>.</div>
-          <div style="height:10px"></div>
-          <?php if(!$criteria): ?>
-            <div class="muted">Noch keine Kriterien vorhanden. Lege ein Set an und füge Vorschläge ein.</div>
-          <?php else: ?>
-            <div class="criteria-chip-row" id="criteriaQuickChips">
-              <?php foreach($criteriaQuick as $c): ?>
-                <label class="criteria-chip">
-                  <input class="criteria-chip-input" type="checkbox" name="criteria_ids[]" value="<?php echo (int)$c['id']; ?>" data-criteria-id="<?php echo (int)$c['id']; ?>" <?php echo in_array((int)$c['id'],$checked_criteria,true)?'checked':''; ?>>
-                  <span class="criteria-chip-face"><?php echo h($c['label']); ?><span class="criteria-chip-count" data-criteria-count-for="<?php echo (int)$c['id']; ?>"></span></span>
-                </label>
-              <?php endforeach; ?>
-            </div>
-            <?php if($criteriaMore): ?>
-              <details class="more-criteria">
-                <summary>+ weitere Kriterien anzeigen (seltener gebraucht)</summary>
-                <div class="criteria-chip-row" id="criteriaMoreChips" style="margin-top:10px">
-                  <?php foreach($criteriaMore as $c): ?>
-                    <label class="criteria-chip">
-                      <input class="criteria-chip-input" type="checkbox" name="criteria_ids[]" value="<?php echo (int)$c['id']; ?>" data-criteria-id="<?php echo (int)$c['id']; ?>" <?php echo in_array((int)$c['id'],$checked_criteria,true)?'checked':''; ?>>
-                      <span class="criteria-chip-face"><?php echo h($c['label']); ?><span class="criteria-chip-count" data-criteria-count-for="<?php echo (int)$c['id']; ?>"></span></span>
-                    </label>
-                  <?php endforeach; ?>
-                </div>
-              </details>
-            <?php endif; ?>
-            <div class="muted" id="criteriaCountHint" style="margin-top:10px;font-size:12px"></div>
-          <?php endif; ?>
-        </fieldset>
-      </div>
-    </details>
-    <?php endif; ?>
-    <?php $tile_criteria = ob_get_clean(); ob_start(); ?>
-
-    <?php accordion_section_start($compact_forms, 'Schüler:innen auswählen (Mehrfach)', $students_section_open, 'margin-top:14px', '', 'contrast-panel section-students', participation_tile_drag_handle()); ?>
-    <fieldset class="multi-field contrast-panel section-students" style="<?php echo $compact_forms?'margin-top:0':'margin-top:14px'; ?>">
-      <?php if(!$compact_forms): ?><legend><?php echo participation_tile_drag_handle(); ?>Schüler:innen auswählen (Mehrfach)</legend><?php endif; ?>
-      <div class="muted">Tipp: meistens 3–10 Schüler:innen pro Woche auswählen.</div>
-      <div id="studentAlreadyRatedHint" class="student-already-rated-hint" style="<?php echo $has_lesson_entry_counts?'':'display:none'; ?>">
-        Blass dargestellte Schüler:innen wurden in dieser Stunde bereits bewertet. Die Zahl in Klammern zeigt die Anzahl der vorhandenen Einträge.
-      </div>
-
-      <div style="height:10px"></div>
-      <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap">
-        <span class="muted"><b>Ansicht:</b></span>
-        <button type="button" class="btn small<?php echo $seatingPlans?' secondary':''; ?>" id="studentViewListBtn" onclick="setStudentView('list')">Liste</button>
-        <button type="button" class="btn small<?php echo $seatingPlans?'':' secondary'; ?>" id="studentViewSeatBtn" onclick="setStudentView('seat')" <?php echo $seatingPlans?'':'disabled title="Noch kein Sitzplan angelegt"'; ?>>Sitzplan</button>
-        <?php if(count($seatingPlans)>1): ?>
-          <select class="input small" id="seatingPlanSelect" onchange="switchSeatingPlan(this.value)" style="width:auto">
-            <?php foreach($seatingPlans as $planRow): ?>
-              <option value="<?php echo (int)$planRow['id']; ?>"><?php echo h($planRow['name']); ?> (<?php echo h(seating_plan_size_label($planRow)); ?>)</option>
-            <?php endforeach; ?>
-          </select>
-        <?php endif; ?>
-        <a class="btn small utility-manage" href="<?php echo h($bp); ?>/teacher/seating_plan.php?<?php echo h(http_build_query(['class_id'=>$class_id,'subject_id'=>$subject_id])); ?>"><?php echo $seatingPlans?'Sitzpläne verwalten':'Sitzplan anlegen'; ?></a>
-      </div>
+    <!-- ============ Wer? ============ -->
+    <section class="pn-students" aria-labelledby="pnStudentsTitle">
+      <?php echo entry_picker_head((bool)$seatingPlans); ?>
+      <?php echo entry_done_legend('in dieser Stunde'); ?>
 
       <div id="studentListView"<?php echo $seatingPlans?' style="display:none"':''; ?>>
-      <?php if($quick): ?>
-        <div style="height:10px"></div>
-        <div class="muted">
-          <b>Quick-Pick:</b> Schüler:innen mit den wenigsten oder keinen bisherigen Mitarbeitsbewertungen.
-          <span class="small">Einstellung ändern: <a href="<?php echo h($bp); ?>/account.php#account-pref-quick-pick">Konto → Quick-Pick in Mitarbeit erfassen</a></span>
-        </div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">
-          <?php foreach($quick as $q): ?>
-            <button type="button" class="btn small secondary" onclick="toggleStudent(<?php echo (int)$q['student_id']; ?>)"><?php echo h($q['last_name'].', '.$q['first_name']); ?></button>
+        <input class="input pn-search" id="studentSearch" placeholder="Name suchen …" oninput="filterStudents()" aria-label="Schüler:in suchen">
+        <?php if($quick): ?>
+          <div class="pn-subhead">Länger nicht dran <a class="pn-subhead-link" href="<?php echo h($bp); ?>/account.php#account-pref-quick-pick">Einstellung</a></div>
+          <div class="pn-chiprow">
+            <?php foreach($quick as $q): ?>
+              <button type="button" class="pn-chip seatBox" data-student-id="<?php echo (int)$q['student_id']; ?>" onclick="toggleStudent(<?php echo (int)$q['student_id']; ?>)"><?php echo h($q['last_name'].', '.$q['first_name']); ?></button>
+            <?php endforeach; ?>
+          </div>
+        <?php endif; ?>
+        <div class="pn-student-grid" id="studentGrid">
+          <?php foreach($students as $s): ?>
+            <?php
+              $sid=(int)$s['id'];
+              $lesson_entry_count=(int)($lesson_entry_counts_by_student[$sid] ?? 0);
+              $student_already_rated=$lesson_entry_count>0;
+            ?>
+            <label class="pn-student studentItem <?php echo $student_already_rated?'student-already-rated':''; ?>" data-student-id="<?php echo (int)$sid; ?>" data-name="<?php echo h(strtolower($s['last_name'].' '.$s['first_name'])); ?>">
+              <input class="studentCb" id="stu_<?php echo (int)$sid; ?>" type="checkbox" name="student_ids[]" value="<?php echo (int)$sid; ?>" <?php echo in_array($sid,$checked_students,true)?'checked':''; ?>>
+              <span class="student-name-label">
+                <span class="student-name-text"><?php echo h($s['last_name'].', '.$s['first_name']); ?></span>
+                <span class="student-entry-count" style="<?php echo $student_already_rated?'':'display:none'; ?>">(<?php echo $student_already_rated ? (int)$lesson_entry_count : 0; ?>)</span>
+              </span>
+            </label>
           <?php endforeach; ?>
         </div>
-      <?php endif; ?>
-
-      <?php if($studentGroups): ?>
-        <div style="height:10px"></div>
-        <div class="muted"><b>Gruppen:</b> Eine Gruppe auswählen und danach bei Bedarf einzelne Schüler:innen ergänzen oder entfernen.</div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">
-          <?php foreach($studentGroups as $studentGroup): ?>
-            <button
-              type="button"
-              class="btn small secondary"
-              title="<?php echo h(trim((string)($studentGroup['note'] ?? '')) !== '' ? (string)$studentGroup['note'] : $studentGroup['name']); ?>"
-              onclick='applyStudentGroup(<?php echo json_encode(array_map("intval",(array)($studentGroup["member_ids"] ?? []))); ?>)'>
-              <?php echo h($studentGroup['name']); ?> (<?php echo (int)($studentGroup['member_count'] ?? 0); ?>)
-            </button>
-          <?php endforeach; ?>
-          <button type="button" class="btn small utility-clear" onclick="clearStudentSelection()">Auswahl leeren</button>
-          <a class="btn small utility-manage" href="<?php echo h($bp); ?>/teacher/student_groups.php?<?php echo h(http_build_query(['class_id'=>$class_id,'subject_id'=>$subject_id])); ?>">Gruppen verwalten</a>
-        </div>
-      <?php endif; ?>
-
-      <div style="height:10px"></div>
-      <label class="muted">Suche</label>
-      <input class="input" id="studentSearch" placeholder="Name tippen…" oninput="filterStudents()">
-
-      <div style="height:10px"></div>
-      <div class="multi-grid" id="studentGrid">
-        <?php foreach($students as $s): ?>
-          <?php
-            $sid=(int)$s['id'];
-            $lesson_entry_count=(int)($lesson_entry_counts_by_student[$sid] ?? 0);
-            $student_already_rated=$lesson_entry_count>0;
-          ?>
-          <label class="multi-item studentItem <?php echo $student_already_rated?'student-already-rated':''; ?>" data-student-id="<?php echo $sid; ?>" data-name="<?php echo h(strtolower($s['last_name'].' '.$s['first_name'])); ?>">
-            <input class="studentCb" id="stu_<?php echo $sid; ?>" type="checkbox" name="student_ids[]" value="<?php echo $sid; ?>" <?php echo in_array($sid,$checked_students,true)?'checked':''; ?>>
-            <span class="student-name-label">
-              <span class="student-name-text"><?php echo h($s['last_name'].', '.$s['first_name']); ?></span>
-              <span class="student-entry-count" style="<?php echo $student_already_rated?'':'display:none'; ?>">(<?php echo $student_already_rated ? $lesson_entry_count : 0; ?>)</span>
-            </span>
-          </label>
-        <?php endforeach; ?>
-      </div>
       </div>
 
       <div id="studentSeatView"<?php echo $seatingPlans?'':' style="display:none"'; ?>>
         <?php if($seatingPlans): ?>
-          <div class="muted" style="margin-top:10px">Klicke auf einen Platz, um die Auswahl umzuschalten.</div>
-          <div style="height:10px"></div>
+          <?php if(count($seatingPlans)>1): ?>
+            <select class="input pn-plan-select" id="seatingPlanSelect" onchange="switchSeatingPlan(this.value)" aria-label="Sitzplan wählen">
+              <?php foreach($seatingPlans as $planRow): ?>
+                <option value="<?php echo (int)$planRow['id']; ?>"><?php echo h($planRow['name']); ?> (<?php echo h(seating_plan_size_label($planRow)); ?>)</option>
+              <?php endforeach; ?>
+            </select>
+          <?php endif; ?>
           <?php foreach($seatingPlans as $planIndex=>$planRow): ?>
             <div class="seatingPlanContainer" data-plan-id="<?php echo (int)$planRow['id']; ?>" style="<?php echo $planIndex===0?'':'display:none'; ?>">
               <?php if(($planRow['layout_type'] ?? 'grid')==='free'): ?>
                 <?php $hasFreeSeatingPlan=true; ?>
                 <div class="cs-viewwrap" data-cs-view="<?php echo h(json_encode(seating_plan_client_data($planRow))); ?>"></div>
               <?php else: ?>
-              <div class="seating-grid" style="display:grid;grid-template-columns:repeat(<?php echo (int)$planRow['columns']; ?>, minmax(90px,1fr));gap:8px;max-width:100%;overflow-x:auto">
-                <?php for($seatR=1;$seatR<=(int)$planRow['rows'];$seatR++): ?>
-                  <?php for($seatC=1;$seatC<=(int)$planRow['columns'];$seatC++): ?>
-                    <?php $seat=$planRow['seats_by_position'][$seatC.'_'.$seatR] ?? null; ?>
-                    <?php if($seat): ?>
-                      <div class="seatBox" data-student-id="<?php echo (int)$seat['student_id']; ?>" onclick="toggleSeatStudent(<?php echo (int)$seat['student_id']; ?>)" style="cursor:pointer;border:1px solid #cbd5e1;border-radius:6px;padding:8px;min-height:56px;font-size:12px;display:flex;align-items:center;justify-content:center;text-align:center">
-                        <?php echo h($seat['last_name'].', '.$seat['first_name']); ?>
-                      </div>
-                    <?php else: ?>
-                      <div style="border:1px dashed #e2e8f0;border-radius:6px;min-height:56px"></div>
-                    <?php endif; ?>
-                  <?php endfor; ?>
-                <?php endfor; ?>
-              </div>
+                <?php echo entry_seat_grid($planRow,'toggleSeatStudent'); ?>
               <?php endif; ?>
               <?php $unplacedForPlan=$unplacedStudentsByPlan[(int)$planRow['id']] ?? []; ?>
               <?php if($unplacedForPlan): ?>
-                <div style="height:10px"></div>
-                <div class="muted small">Noch nicht in „<?php echo h($planRow['name']); ?>“ platziert (trotzdem hier wählbar):</div>
-                <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">
+                <div class="pn-subhead">Nicht im Sitzplan</div>
+                <div class="pn-chiprow">
                   <?php foreach($unplacedForPlan as $s): ?>
                     <?php $sid=(int)$s['id']; ?>
-                    <div class="seatBox" data-student-id="<?php echo $sid; ?>" onclick="toggleSeatStudent(<?php echo $sid; ?>)" style="cursor:pointer;border:1px solid #cbd5e1;border-radius:6px;padding:6px 10px;font-size:12px">
-                      <?php echo h($s['last_name'].', '.$s['first_name']); ?>
-                    </div>
+                    <button type="button" class="seatBox pn-chip" data-student-id="<?php echo (int)$sid; ?>" onclick="toggleSeatStudent(<?php echo (int)$sid; ?>)"><?php echo h($s['last_name'].', '.$s['first_name']); ?></button>
                   <?php endforeach; ?>
                 </div>
               <?php endif; ?>
@@ -1220,8 +923,7 @@ render_header('Mitarbeit',$u);
             <script src="<?php echo h($bp); ?>/assets/seating_layout.js?v=<?php echo h(_asset_v('assets/seating_layout.js')); ?>"></script>
             <script>
             (function(){
-              // Freie Sitzpläne (Sitzplan-Editor) als Grafik aus Sicht des Lehrertischs;
-              // Antippen eines Platzes schaltet die Auswahl wie bei der Liste um.
+              // Freie Sitzpläne (Sitzplan-Editor) als Grafik aus Sicht des Lehrertischs.
               var csStudents=<?php echo json_encode(seating_plan_client_students($students), JSON_UNESCAPED_UNICODE|JSON_HEX_TAG|JSON_HEX_AMP); ?>;
               document.querySelectorAll('.cs-viewwrap[data-cs-view]').forEach(function(el){
                 var d=JSON.parse(el.getAttribute('data-cs-view'));
@@ -1230,46 +932,296 @@ render_header('Mitarbeit',$u);
             })();
             </script>
           <?php endif; ?>
-        <?php else: ?>
-          <div class="muted" style="margin-top:10px">Für diese Klasse/dieses Fach ist noch kein Sitzplan angelegt.</div>
         <?php endif; ?>
       </div>
-    </fieldset>
-    <?php accordion_section_end($compact_forms); ?>
-    <?php $tile_students = ob_get_clean(); ?>
 
-    <?php
-      $participation_tiles = [
-        'hours' => $tile_hours,
-        'preset' => $tile_preset,
-        'core' => $tile_core,
-        'performance' => $tile_performance,
-        'context' => $tile_context,
-        'groups' => $tile_groups,
-        'criteria' => $tile_criteria,
-        'students' => $tile_students,
-      ];
-      foreach(participation_tile_order($u) as $participation_tile_key){
-        echo participation_tile_wrap(
-          $participation_tile_key,
-          $participation_tiles[$participation_tile_key] ?? ''
-        );
-      }
-    ?>
+      <div class="pn-student-foot">
+        <?php if($studentGroups): ?>
+          <span class="pn-foot-label">Gruppen:</span>
+          <?php foreach($studentGroups as $studentGroup): ?>
+            <button type="button" class="pn-chip" title="<?php echo h(trim((string)($studentGroup['note'] ?? '')) !== '' ? (string)$studentGroup['note'] : $studentGroup['name']); ?>" onclick='applyStudentGroup(<?php echo json_encode(array_map("intval",(array)($studentGroup["member_ids"] ?? []))); ?>)'><?php echo h($studentGroup['name']); ?> (<?php echo (int)($studentGroup['member_count'] ?? 0); ?>)</button>
+          <?php endforeach; ?>
+        <?php endif; ?>
+        <button type="button" class="pn-chip pn-chip-quiet" onclick="clearStudentSelection()">Auswahl leeren</button>
+        <span class="pn-foot-links">
+          <a href="<?php echo h($bp); ?>/teacher/seating_plan.php?<?php echo h(http_build_query(['class_id'=>$class_id,'subject_id'=>$subject_id])); ?>"><?php echo $seatingPlans?'Sitzpläne':'Sitzplan anlegen'; ?></a>
+          <a href="<?php echo h($bp); ?>/teacher/student_groups.php?<?php echo h(http_build_query(['class_id'=>$class_id,'subject_id'=>$subject_id])); ?>">Gruppen</a>
+        </span>
+      </div>
+    </section>
 
-    <div class="participation-save-bar">
-      <div>
-        <strong>Mitarbeit speichern</strong>
-        <div class="small muted">Bitte vor dem Speichern Datum, Anlass, Eindruck, Beobachtungsbereich und Schüler:innen prüfen.</div>
+    <!-- ============ Eintrag (Desktop: rechte Spalte, Smartphone: Fenster) ============ -->
+    <div class="pn-sheet-backdrop" id="pnBackdrop" hidden></div>
+    <section class="pn-entry" id="pnEntry" aria-labelledby="pnEntryTitle">
+      <div class="pn-entry-head">
+        <div class="pn-entry-head-text">
+          <div class="pn-kicker" id="pnEntryTitle">Mitarbeit · zählt für die Note</div>
+          <div class="pn-selected" id="pnSelected" aria-live="polite">Noch niemand ausgewählt</div>
+        </div>
+        <button type="button" class="pn-sheet-close" id="pnSheetClose" aria-label="Schließen">&times;</button>
       </div>
-      <div class="row" style="gap:8px;flex-wrap:wrap;justify-content:flex-end">
-        <button class="btn" name="action" value="save_entry">Mitarbeit speichern</button>
-        <a class="btn secondary" href="<?php echo h($bp); ?>/teacher/index.php">Zurück</a>
-        <?php if($lesson_id): ?><a class="btn secondary" href="<?php echo h($bp); ?>/teacher/lesson.php?lesson_id=<?php echo (int)$lesson_id; ?>">Zur Stunde</a><?php endif; ?>
+
+      <div class="pn-entry-body">
+        <?php if($pn_sticky): ?>
+          <div class="pn-sticky-note">Anlass, Bereich und Kontext wie beim letzten Eintrag. <a href="<?php echo h($bp.'/teacher/participation_new.php?'.http_build_query(array_filter(['class_id'=>$class_id,'subject_id'=>$subject_id,'lesson_id'=>$lesson_id?:null,'fresh'=>1]))); ?>">Zurücksetzen</a></div>
+        <?php endif; ?>
+
+        <?php if(!$simple_entry_mode && $presets): ?>
+          <div class="pn-presets">
+            <span class="pn-presets-label">Vorlage:</span>
+            <?php foreach($presets as $preset): ?>
+              <button type="button" class="pn-chip pn-chip-sm<?php echo $selected_preset_id===(int)$preset['id']?' is-on':''; ?>" data-preset-id="<?php echo (int)$preset['id']; ?>"><?php echo h($preset['name']); ?></button>
+            <?php endforeach; ?>
+          </div>
+        <?php endif; ?>
+
+        <div class="pn-field" id="pnFieldImpact" data-tone="green">
+          <div class="pn-label" id="pnImpactLabel">Eindruck</div>
+          <select class="pn-native" name="impact_option_id" id="impactSelect" aria-labelledby="pnImpactLabel" tabindex="-1">
+            <option value="0">Bitte wählen…</option>
+            <?php foreach($impacts as $o): ?>
+              <?php $impact_kind=participation_impact_kind_from_option($o); ?>
+              <option value="<?php echo (int)$o['id']; ?>" data-impact-kind="<?php echo h($impact_kind); ?>" <?php echo $sel_impact===(int)$o['id']?'selected':''; ?>><?php echo h($o['label']); ?></option>
+            <?php endforeach; ?>
+          </select>
+          <div class="pn-impacts" role="radiogroup" aria-labelledby="pnImpactLabel" style="--pn-n:<?php echo max(1,min(6,count($impacts))); ?>">
+            <?php foreach($impacts as $o): ?>
+              <?php [$sym,$txt]=$pn_impact_parts((string)$o['label']); $kind=participation_impact_kind_from_option($o); ?>
+              <button type="button" class="pn-impact pn-choice pn-kind-<?php echo h($kind ?: 'neutral'); ?>" role="radio" aria-checked="<?php echo $sel_impact===(int)$o['id']?'true':'false'; ?>" data-target="impactSelect" data-value="<?php echo (int)$o['id']; ?>">
+                <?php if($sym!==''): ?><span class="pn-impact-sym"><?php echo h($sym); ?></span><?php endif; ?>
+                <span class="pn-impact-text"><?php echo h($txt); ?></span>
+              </button>
+            <?php endforeach; ?>
+          </div>
+        </div>
+
+        <div class="pn-field" id="pnFieldReason" data-tone="sand">
+          <div class="pn-label" id="pnReasonLabel">Anlass</div>
+          <select class="pn-native" name="reason_option_id" id="reasonSelect" aria-labelledby="pnReasonLabel" tabindex="-1">
+            <option value="0">Bitte wählen…</option>
+            <?php foreach($reasons as $o): ?>
+              <?php
+                $suggest_ids=participation_observation_group_ids_from_reason_and_criteria($groups,(string)$o['label'],[],[],2);
+                $pedagogical_suggest=participation_reason_mode_normalize((string)($o['pedagogical_hint_mode'] ?? 'auto'));
+                if($pedagogical_suggest==='auto'){
+                  $pedagogical_suggest=participation_pedagogical_mode_suggestion_from_labels((string)$o['label'], '');
+                }
+              ?>
+              <option value="<?php echo (int)$o['id']; ?>" data-auto-suggest="<?php echo h(implode(',',$suggest_ids)); ?>" data-suggest-mode="<?php echo h($pedagogical_suggest); ?>" <?php echo $sel_reason===(int)$o['id']?'selected':''; ?>><?php echo h($o['label']); ?></option>
+            <?php endforeach; ?>
+          </select>
+          <div class="pn-chiprow pn-reasons" role="radiogroup" aria-labelledby="pnReasonLabel" id="pnReasons">
+            <?php foreach($pn_reasons as $i=>$o): ?>
+              <button type="button" class="pn-chip pn-choice<?php echo $i>=$pn_reason_top?' pn-extra':''; ?>" role="radio" aria-checked="<?php echo $sel_reason===(int)$o['id']?'true':'false'; ?>" data-target="reasonSelect" data-value="<?php echo (int)$o['id']; ?>"><?php echo h($o['label']); ?></button>
+            <?php endforeach; ?>
+            <?php if(count($pn_reasons)>$pn_reason_top): ?>
+              <button type="button" class="pn-chip pn-chip-more" id="pnReasonsMore" aria-expanded="false">weitere …</button>
+            <?php endif; ?>
+          </div>
+        </div>
+
+        <div class="pn-field" id="pnFieldGroup" data-tone="teal">
+          <div class="pn-label" id="pnGroupLabel">Beobachtungsbereich
+            <details class="pn-info"><summary aria-label="Erklärung zum Beobachtungsbereich">?</summary>
+              <div class="pn-info-body">Kognitiver Schwerpunkt der Beobachtung, angelehnt an Bloom: Verstehen/Erfassen = Erinnern &amp; Verstehen · Anwenden/Transfer = Anwenden &amp; Analysieren · Argumentieren/Erklären = Bewerten · Gestalten/Eigene Lösung = Erschaffen. Methoden-, Sozial- und Selbstkompetenz erfasst du über „Kompetenz“ oben.</div>
+            </details>
+          </div>
+          <div class="pn-groups" role="radiogroup" aria-labelledby="pnGroupLabel">
+            <?php foreach($groupsAxis1 as $o): $oid=(int)$o['id']; $inputId='obs_axis1_'.$oid; ?>
+              <div class="axis-btn-item">
+                <input class="groupAxisRadio axis-btn-input" type="radio" id="<?php echo h($inputId); ?>" name="group_axis1_id" value="<?php echo (int)$oid; ?>" <?php echo in_array($oid,$checked_groups,true)?'checked':''; ?>>
+                <label class="axis-btn pn-group-btn" for="<?php echo h($inputId); ?>"><?php echo h($o['label']); ?></label>
+              </div>
+            <?php endforeach; ?>
+          </div>
+        </div>
+
+        <div id="pedagogicalHintBox" class="pn-hint flash <?php echo $current_hint['level']==='error' ? 'error' : 'info'; ?>"><?php echo h($current_hint['text']); ?></div>
+
+        <div class="pn-field" data-tone="slate">
+          <label class="pn-label" for="pnReasonText">Kurze Beobachtung<?php echo $simple_entry_mode?'':' <span class="pn-optional">(optional)</span>'; ?></label>
+          <textarea class="input pn-textarea" id="pnReasonText" name="reason_text" rows="2" oninput="this.style.height='auto';this.style.height=(this.scrollHeight+2)+'px'" <?php echo $simple_entry_mode?'data-required="1"':''; ?> placeholder="z. B. Fachbegriffe sicher verwendet"><?php echo h($_POST['reason_text'] ?? ''); ?></textarea>
+        </div>
+
+        <details class="pn-details" id="pnDetails" data-tone="amber" <?php echo $pn_details_open?'open':''; ?>>
+          <summary>
+            <span class="pn-details-title">Details</span>
+            <span class="pn-details-summary" id="pnDetailsSummary">Datum, Leistungsart, Unterricht<?php echo $simple_entry_mode?'':', Kriterien, Vorlagen'; ?></span>
+          </summary>
+          <div class="pn-details-body">
+
+            <div class="pn-dgroup">
+              <div class="pn-dlabel">Datum und Stunde</div>
+              <input class="input" type="date" <?php echo $event_date_locked?'':'name="event_date"'; ?> id="eventDate" value="<?php echo h($event_date_value); ?>" <?php echo $event_date_locked?'disabled aria-disabled="true" data-lesson-locked="1"':''; ?> aria-label="Datum">
+              <input type="hidden" name="event_date" id="eventDateHidden" value="<?php echo h($event_date_value); ?>" <?php echo $event_date_locked?'':'disabled'; ?>>
+              <div id="eventDateLockHint" class="pn-small" style="<?php echo $event_date_locked?'':'display:none'; ?>">Datum kommt aus der Stunde.</div>
+              <?php if(!$simple_entry_mode): ?>
+                <?php if($lesson_id && $lesson): ?>
+                  <div class="pn-small">Verknüpft mit: <b><?php echo h($lesson_label($lesson)); ?></b><?php if(($lesson['source'] ?? 'manual')==='webuntis'): ?> (WebUntis)<?php endif; ?></div>
+                  <?php if($can_delete_lesson): ?>
+                    <div class="pn-small">Zu dieser Stunde gibt es noch keine Einträge. <button type="submit" class="linklike lf-del" form="pnLessonDeleteForm" onclick="return confirm('Diese Stunde wirklich löschen?');">Stunde löschen</button></div>
+                  <?php endif; ?>
+                <?php else: ?>
+                  <label class="pn-small" for="lessonSelect" style="display:block;margin-top:8px">Stunde verknüpfen</label>
+                  <select class="input" name="lesson_id" id="lessonSelect">
+                    <option value="0">– keine Verknüpfung –</option>
+                    <?php foreach($recent_lessons as $ls): ?>
+                      <?php
+                        $txt=$lesson_label($ls);
+                        $is_selected = isset($_POST['lesson_id'])
+                          ? ((int)$_POST['lesson_id']===(int)$ls['id'])
+                          : ($suggested_lesson_id>0 && $suggested_lesson_id===(int)$ls['id']);
+                      ?>
+                      <option value="<?php echo (int)$ls['id']; ?>" data-date="<?php echo h($ls['lesson_date']); ?>" data-subgroup="<?php echo h(strtolower((string)($ls['webuntis_subgroup'] ?? ''))); ?>" <?php echo $is_selected?'selected':''; ?>><?php echo h($txt); ?><?php echo ($ls['source'] ?? 'manual')==='webuntis' ? ' (WebUntis)' : ''; ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                  <?php if($suggested_lesson_id>0 && !isset($_POST['lesson_id'])): ?>
+                    <div class="pn-small">Vorschlag: heutige WebUntis-Stunde.</div>
+                  <?php endif; ?>
+                  <label class="pn-check" style="margin-top:8px">
+                    <input type="checkbox" name="create_lesson" value="1" id="createLessonToggle" <?php echo (isset($_POST['create_lesson']) && (string)$_POST['create_lesson']==='1')?'checked':''; ?>>
+                    <span>Neue Stunde anlegen</span>
+                  </label>
+                  <div id="createLessonFields" class="pn-row3" style="<?php echo (isset($_POST['create_lesson']) && (string)$_POST['create_lesson']==='1')?'':'display:none'; ?>">
+                    <div><label class="pn-small">Datum</label><input class="input" type="date" name="lesson_date" value="<?php echo h($_POST['lesson_date'] ?? date('Y-m-d')); ?>"></div>
+                    <div><label class="pn-small">UE</label><input class="input" type="number" min="1" max="12" name="lesson_unit" id="lessonUnit" placeholder="z. B. 3" value="<?php echo h($_POST['lesson_unit'] ?? ''); ?>"><?php if($ue_legend): ?><div class="pn-small"><?php echo h($ue_legend); ?></div><?php endif; ?></div>
+                    <div><label class="pn-small">Thema (optional)</label><input class="input" name="topic" placeholder="z. B. Arbeitsvertrag" value="<?php echo h($_POST['topic'] ?? ''); ?>"></div>
+                  </div>
+                <?php endif; ?>
+              <?php endif; ?>
+            </div>
+
+            <div class="pn-dgroup">
+              <div class="pn-dlabel">Leistungsart</div>
+              <div class="pn-chiprow">
+                <?php foreach($perfs as $o): ?>
+                  <label class="pn-chip pn-chip-check">
+                    <input type="checkbox" name="performance_option_ids[]" value="<?php echo (int)$o['id']; ?>" <?php echo in_array((int)$o['id'],$checked_perf,true)?'checked':''; ?>>
+                    <span><?php echo h($o['label']); ?></span>
+                  </label>
+                <?php endforeach; ?>
+              </div>
+            </div>
+
+            <div class="pn-dgroup">
+              <div class="pn-dlabel">Unterricht</div>
+              <div class="pn-row3">
+                <div>
+                  <label class="pn-small" for="pnSocial">Sozialform</label>
+                  <select class="input" name="social_form_option_id" id="pnSocial">
+                    <option value="0">–</option>
+                    <?php foreach($socials as $o): ?>
+                      <option value="<?php echo (int)$o['id']; ?>" <?php echo $sel_social===(int)$o['id']?'selected':''; ?>><?php echo h($o['label']); ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                </div>
+                <div>
+                  <label class="pn-small" for="phaseSelect">Unterrichtsphase</label>
+                  <select class="input" name="phase_option_id" id="phaseSelect">
+                    <option value="0">–</option>
+                    <?php foreach($phases as $o): ?>
+                      <?php $phase_suggest=participation_pedagogical_mode_suggestion_from_labels('', (string)$o['label']); ?>
+                      <option value="<?php echo (int)$o['id']; ?>" data-suggest-mode="<?php echo h($phase_suggest); ?>" <?php echo $sel_phase===(int)$o['id']?'selected':''; ?>><?php echo h($o['label']); ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                </div>
+                <div>
+                  <label class="pn-small" for="pnHomework">Hausübung</label>
+                  <select class="input" name="homework_option_id" id="pnHomework">
+                    <option value="0">–</option>
+                    <?php foreach($homeworks as $o): ?>
+                      <option value="<?php echo (int)$o['id']; ?>" <?php echo $sel_homework===(int)$o['id']?'selected':''; ?>><?php echo h($o['label']); ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <?php if(!$simple_entry_mode): ?>
+              <div class="pn-dgroup">
+                <div class="pn-dlabel">Kriterien <span class="pn-optional">nur wenn dir konkret etwas aufgefallen ist</span></div>
+                <?php if(!$criteria): ?>
+                  <div class="pn-small">Noch keine Kriterien vorhanden. <a href="<?php echo h($bp); ?>/teacher/criteria.php">Kriterien anlegen</a></div>
+                <?php else: ?>
+                  <div class="criteria-chip-row" id="criteriaQuickChips">
+                    <?php foreach($criteriaQuick as $c): ?>
+                      <label class="criteria-chip">
+                        <input class="criteria-chip-input" type="checkbox" name="criteria_ids[]" value="<?php echo (int)$c['id']; ?>" data-criteria-id="<?php echo (int)$c['id']; ?>" <?php echo in_array((int)$c['id'],$checked_criteria,true)?'checked':''; ?>>
+                        <span class="criteria-chip-face"><?php echo h($c['label']); ?><span class="criteria-chip-count" data-criteria-count-for="<?php echo (int)$c['id']; ?>"></span></span>
+                      </label>
+                    <?php endforeach; ?>
+                  </div>
+                  <?php if($criteriaMore): ?>
+                    <details class="more-criteria">
+                      <summary>+ weitere Kriterien</summary>
+                      <div class="criteria-chip-row" id="criteriaMoreChips" style="margin-top:8px">
+                        <?php foreach($criteriaMore as $c): ?>
+                          <label class="criteria-chip">
+                            <input class="criteria-chip-input" type="checkbox" name="criteria_ids[]" value="<?php echo (int)$c['id']; ?>" data-criteria-id="<?php echo (int)$c['id']; ?>" <?php echo in_array((int)$c['id'],$checked_criteria,true)?'checked':''; ?>>
+                            <span class="criteria-chip-face"><?php echo h($c['label']); ?><span class="criteria-chip-count" data-criteria-count-for="<?php echo (int)$c['id']; ?>"></span></span>
+                          </label>
+                        <?php endforeach; ?>
+                      </div>
+                    </details>
+                  <?php endif; ?>
+                  <div class="pn-small" id="criteriaCountHint"></div>
+                <?php endif; ?>
+              </div>
+
+              <div class="pn-dgroup">
+                <div class="pn-dlabel">Vorlagen</div>
+                <div class="pn-small">Eine Vorlage merkt sich Anlass, Eindruck, Bereich, Leistungsart, Unterricht, kurze Beobachtung und Kriterien – nicht Stunde, Datum und Personen. Vorlagen gelten je Fach.</div>
+                <select class="pn-native" name="preset_id" id="presetSelect" tabindex="-1" aria-label="Vorlage">
+                  <option value="0">– keine –</option>
+                  <?php foreach($presets as $preset): ?>
+                    <option value="<?php echo (int)$preset['id']; ?>" <?php echo $selected_preset_id===(int)$preset['id']?'selected':''; ?>><?php echo h($preset['name']); ?></option>
+                  <?php endforeach; ?>
+                </select>
+                <div class="pn-preset-save">
+                  <input class="input" name="preset_name" value="<?php echo h($preset_name_input); ?>" maxlength="120" placeholder="Name, z. B. Hausübungskontrolle" aria-label="Name der Vorlage">
+                  <button class="btn secondary" name="action" value="save_preset" formnovalidate>Als Vorlage speichern</button>
+                  <?php if($selected_preset_id>0): ?>
+                    <button class="btn secondary" name="action" value="update_preset" formnovalidate title="Überschreibt die ausgewählte Vorlage mit der aktuellen Auswahl.">Vorlage aktualisieren</button>
+                  <?php endif; ?>
+                </div>
+              </div>
+            <?php endif; ?>
+
+            <div class="pn-small pn-details-links">
+              Bezeichnungen anpassen: <a href="<?php echo h($bp); ?>/teacher/options.php?type=reason&amp;subject_id=<?php echo (int)$subject_id; ?>">Picklisten</a>
+              <?php if(!$simple_entry_mode): ?> · <a href="<?php echo h($bp); ?>/teacher/criteria.php">Kriterien</a> · <a href="<?php echo h($bp); ?>/teacher/criteria_profile.php?<?php echo h(http_build_query(['class_id'=>$class_id,'subject_id'=>$subject_id])); ?>">Kriterien-Profil</a><?php endif; ?>
+              · <a href="<?php echo h($bp); ?>/account.php#account-pref-simple-participation"><?php echo $simple_entry_mode?'Vereinfachte Eingabe ist aktiv':'Vereinfachte Eingabe'; ?></a>
+            </div>
+          </div>
+        </details>
       </div>
+
+      <div class="pn-error" id="pnError" role="alert" hidden></div>
+      <div class="participation-save-bar pn-savebar">
+        <?php echo assessment_relevance_control($assessment_relevance, 'prRelevance'); ?>
+        <div class="participation-save-actions">
+          <button class="btn" name="action" value="save_entry" id="participationSaveBtn" data-label-graded="Speichern" data-label-formative="Als Lernrückmeldung speichern" data-label-private="Als private Notiz speichern"><?php
+            echo h($assessment_relevance==='formative' ? 'Als Lernrückmeldung speichern' : ($assessment_relevance==='private' ? 'Als private Notiz speichern' : 'Speichern'));
+          ?></button>
+        </div>
+      </div>
+    </section>
+
+    <div class="pn-mobilebar" id="pnMobileBar" hidden>
+      <span class="pn-mobilebar-text" id="pnMobileBarText">0 ausgewählt</span>
+      <button type="button" class="btn pn-mobilebar-go" id="pnMobileBarGo">Erfassen</button>
     </div>
   </form>
 
+  <?php if($lesson_id && $lesson && $can_delete_lesson): ?>
+    <form method="post" id="pnLessonDeleteForm" action="<?php echo h($bp); ?>/teacher/lesson_delete.php" hidden>
+      <?php echo csrf_input(); ?>
+      <input type="hidden" name="lesson_id" value="<?php echo (int)$lesson_id; ?>">
+      <input type="hidden" name="return" value="<?php echo h($bp.'/teacher/participation_new.php?'.http_build_query(['class_id'=>$class_id,'subject_id'=>$subject_id,'msg'=>'lesson_deleted'])); ?>">
+    </form>
+  <?php endif; ?>
+
+  <script src="<?php echo h($bp); ?>/assets/entry_ui.js?v=<?php echo h(_asset_v('assets/entry_ui.js')); ?>"></script>
   <script>
   const lessonEntryCountsByLesson = <?php echo json_encode($lesson_entry_counts_by_lesson, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES); ?>;
   const fixedLessonId = <?php echo (int)$lesson_id; ?>;
@@ -1363,8 +1315,8 @@ render_header('Mitarbeit',$u);
     const showSeat = (view === 'seat');
     listView.style.display = showSeat ? 'none' : '';
     seatView.style.display = showSeat ? '' : 'none';
-    if(listBtn) listBtn.className = 'btn small' + (showSeat ? ' secondary' : '');
-    if(seatBtn) seatBtn.className = 'btn small' + (showSeat ? '' : ' secondary');
+    if(listBtn) listBtn.setAttribute('aria-pressed', showSeat ? 'false' : 'true');
+    if(seatBtn) seatBtn.setAttribute('aria-pressed', showSeat ? 'true' : 'false');
     if(showSeat) syncSeatHighlights();
   }
 
@@ -1380,14 +1332,23 @@ render_header('Mitarbeit',$u);
   }
 
   function syncSeatHighlights(){
+    // Zustand über Klassen (Gestaltung in assets/app.css, .pn-seat/.pn-chip):
+    // is-selected = ausgewählt, is-rated = in dieser Stunde schon erfasst.
     document.querySelectorAll('.seatBox').forEach(el=>{
       const sid=el.getAttribute('data-student-id') || '';
       const cb=document.getElementById('stu_'+sid);
       const selected = !!(cb && cb.checked);
-      const alreadyRated = !!(cb && cb.closest('.studentItem') && cb.closest('.studentItem').classList.contains('student-already-rated'));
-      el.style.borderColor = selected ? '#2f855a' : (alreadyRated ? '#f6ad55' : '#cbd5e1');
-      el.style.borderWidth = selected ? '2px' : '1px';
-      el.style.background = selected ? '#e6fffa' : (alreadyRated ? '#fffaf0' : '');
+      const item = cb ? cb.closest('.studentItem') : null;
+      const alreadyRated = !!(item && item.classList.contains('student-already-rated'));
+      el.classList.toggle('is-selected', selected);
+      el.classList.toggle('is-rated', !selected && alreadyRated);
+      el.setAttribute('aria-pressed', selected ? 'true' : 'false');
+      const countEl = el.querySelector('.pn-seat-count');
+      if(countEl){
+        const badge = item ? item.querySelector('.student-entry-count') : null;
+        const n = badge && badge.style.display !== 'none' ? parseInt((badge.textContent||'').replace(/\D/g,''),10) : 0;
+        countEl.textContent = n>0 ? (n===1 ? '✓ heute' : '✓ '+n+'× heute') : '';
+      }
     });
     // Freie Sitzpläne (SVG, assets/seating_layout.js): Zustand über Klassen.
     document.querySelectorAll('.cs-seat[data-student-id]').forEach(el=>{
@@ -1406,24 +1367,31 @@ render_header('Mitarbeit',$u);
       el.style.display = (!q || name.includes(q)) ? '' : 'none';
     });
   }
-  function toggleStudent(id){
-    const cb=document.getElementById('stu_'+id);
-    if(cb){ cb.checked=!cb.checked; }
+  // Auswahl wie in Lernrückmeldung und Kompetenz (assets/entry_ui.js):
+  // ohne "Mehrere" ersetzt ein Tipp die Auswahl, mit "Mehrere" schaltet er um.
+  function selectedStudentSet(){
+    return new Set(Array.from(document.querySelectorAll('.studentCb:checked')).map(cb=>cb.value));
+  }
+  function applyStudentSet(set){
+    document.querySelectorAll('.studentCb').forEach(cb=>{ cb.checked=set.has(cb.value); });
     syncSeatHighlights();
     updateCriteriaChipCounts();
+  }
+  function toggleStudent(id){
+    const set=selectedStudentSet();
+    const added=window.EntryUI ? window.EntryUI.pick(set,id) : (set.has(String(id)) ? (set.delete(String(id)),'') : (set.add(String(id)),String(id)));
+    applyStudentSet(set);
+    if(window.pnSelectionChanged) window.pnSelectionChanged(added);
   }
   function applyStudentGroup(ids){
-    const selected=new Set((ids||[]).map(v=>parseInt(v,10)).filter(v=>Number.isInteger(v) && v>0));
-    document.querySelectorAll('.studentCb').forEach(cb=>{
-      cb.checked=selected.has(parseInt(cb.value,10));
-    });
-    syncSeatHighlights();
-    updateCriteriaChipCounts();
+    if(window.EntryUI && (ids||[]).length>1) window.EntryUI.setMulti(true);
+    const selected=new Set((ids||[]).map(v=>String(parseInt(v,10))).filter(v=>v!=='NaN' && v!=='0'));
+    applyStudentSet(selected);
+    if(window.pnSelectionChanged) window.pnSelectionChanged('', true);
   }
   function clearStudentSelection(){
-    document.querySelectorAll('.studentCb').forEach(cb=>{ cb.checked=false; });
-    syncSeatHighlights();
-    updateCriteriaChipCounts();
+    applyStudentSet(new Set());
+    if(window.pnSelectionChanged) window.pnSelectionChanged('', true);
   }
   function autoApplyPreset(){
     const form=document.getElementById('participationForm');
@@ -1478,17 +1446,45 @@ render_header('Mitarbeit',$u);
     box.style.display='';
     if(suggested === 'summative'){
       box.className='flash info';
-      box.innerHTML='Auswahl eher <strong style="color:#b7791f">summativ</strong>; <strong style="color:#b7791f">negative</strong> Erfassung bei Eindruck/Relevanz ist hier möglich.';
+      box.innerHTML='Eher <strong>bilanzierende</strong> Situation – ein negativer Eindruck ist hier möglich.'+relevanceHintAddon(false);
       return;
     }
     if(impactKind === 'negative'){
       box.className='flash error';
-      box.innerHTML='Auswahl eher <strong style="color:#c53030">formativ</strong>; daher <strong style="color:#c53030">keine negative</strong> Erfassung von Eindruck/Relevanz.';
+      box.innerHTML='Eher <strong>lernbegleitende</strong> Situation – hier besser <strong>keinen negativen</strong> Eindruck erfassen.'+relevanceHintAddon(true);
       return;
     }
     box.className='flash info';
-    box.innerHTML='Auswahl eher <strong style="color:#2f855a">formativ</strong>; daher <strong style="color:#2f855a">keine negative</strong> Erfassung von Eindruck/Relevanz.';
+    box.innerHTML='Eher <strong>lernbegleitende</strong> Situation – hier besser keinen negativen Eindruck erfassen.'+relevanceHintAddon(true);
   }
+
+  // Der Hinweis schlägt nur vor; umgestellt wird ausschließlich durch die
+  // Lehrkraft (Auswahl "Wirkung auf die Note" unten, Issue #4).
+  function currentRelevance(){
+    const r=document.querySelector('#participationForm .relevance-input:checked');
+    return r ? r.value : 'graded';
+  }
+  function relevanceHintAddon(formativeSituation){
+    const rel=currentRelevance();
+    if(rel==='formative') return '<div class="hint-relevance">Gekennzeichnet als <b>Lernrückmeldung</b> – zählt nicht für die Note.</div>';
+    if(rel==='private') return '<div class="hint-relevance">Gekennzeichnet als <b>private Notiz</b> – zählt nicht für die Note.</div>';
+    if(!formativeSituation) return '';
+    return '<div class="hint-relevance">Soll er nicht zählen? <button type="button" class="linklike" data-set-relevance="formative">Als Lernrückmeldung kennzeichnen</button></div>';
+  }
+  document.addEventListener('click', function(ev){
+    const b=ev.target.closest('[data-set-relevance]');
+    if(!b) return;
+    const input=document.querySelector('#participationForm .relevance-input[value="'+b.getAttribute('data-set-relevance')+'"]');
+    if(input){
+      input.checked=true;
+      input.dispatchEvent(new Event('change',{bubbles:true}));
+      const bar=document.querySelector('.pn-savebar');
+      if(bar){
+        bar.classList.remove('relevance-flash'); void bar.offsetWidth; bar.classList.add('relevance-flash');
+      }
+    }
+  });
+  document.addEventListener('cg:relevancechange', function(){ updatePedagogicalHint(); });
 
   function applyReasonSuggestion(force){
     const reason=document.getElementById('reasonSelect');
@@ -1632,92 +1628,174 @@ render_header('Mitarbeit',$u);
   </script>
 
   <script>
-  // Reorder tiles by dragging the left-side handle (☰). The new order is
-  // saved immediately per teacher, but the page is NOT reloaded afterwards —
-  // this is a live data-entry form and a reload would discard unsaved input.
+  // Neuer Aufbau der Erfassung: Antipp-Flächen für Eindruck und Anlass,
+  // Auswahlmodus "Mehrere", Eintrag als Fenster am Smartphone, eigene
+  // Pflichtfeld-Prüfung (das Formular hat novalidate, weil die versteckten
+  // Auswahllisten sonst die Browser-Prüfung blockieren würden).
   (function(){
-    var root = document.getElementById('participationForm');
-    if(!root) return;
-    var dragSrc = null;
-    var armedTile = null;
+    const form=document.getElementById('participationForm');
+    if(!form) return;
+    const entry=document.getElementById('pnEntry');
+    const selectedEl=document.getElementById('pnSelected');
+    const errorEl=document.getElementById('pnError');
 
-    function tileFromEvent(e){
-      var el = e.target;
-      while(el && !(el.classList && el.classList.contains('reorder-tile'))) el = el.parentNode;
-      return el;
-    }
-    function handleFromEvent(e){
-      if(!e.target || !e.target.closest) return null;
-      return e.target.closest('.tile-drag-handle');
+    const checkedIds=()=>Array.from(document.querySelectorAll('.studentCb:checked')).map(cb=>cb.value);
+    function nameOf(id){
+      const el=document.querySelector('.studentItem[data-student-id="'+id+'"] .student-name-text');
+      return el ? el.textContent.trim() : '';
     }
 
-    root.addEventListener('mousedown', function(e){
-      var handle = handleFromEvent(e);
-      armedTile = handle ? tileFromEvent(e) : null;
+    /* ---------- Antipp-Flächen ↔ versteckte Auswahllisten ---------- */
+    function syncChoices(targetId){
+      const sel=document.getElementById(targetId);
+      if(!sel) return;
+      document.querySelectorAll('.pn-choice[data-target="'+targetId+'"]').forEach(b=>{
+        const on=b.getAttribute('data-value')===String(sel.value);
+        b.setAttribute('aria-checked', on?'true':'false');
+        b.classList.toggle('is-on', on);
+        if(on && b.classList.contains('pn-extra')) b.classList.add('pn-extra-shown');
+      });
+    }
+    document.querySelectorAll('.pn-choice').forEach(b=>{
+      b.addEventListener('click', ()=>{
+        const sel=document.getElementById(b.getAttribute('data-target'));
+        if(!sel) return;
+        const v=b.getAttribute('data-value');
+        sel.value = (sel.value===v && sel.id==='reasonSelect') ? sel.value : v;
+        sel.dispatchEvent(new Event('change',{bubbles:true}));
+        clearFieldError(b.closest('.pn-field'));
+      });
     });
-    root.addEventListener('mouseup', function(){ armedTile = null; });
+    ['impactSelect','reasonSelect'].forEach(id=>{
+      const sel=document.getElementById(id);
+      if(sel){ sel.addEventListener('change', ()=>syncChoices(id)); syncChoices(id); }
+    });
+    const more=document.getElementById('pnReasonsMore');
+    if(more){
+      more.addEventListener('click', ()=>{
+        const open=!document.getElementById('pnReasons').classList.contains('show-all');
+        document.getElementById('pnReasons').classList.toggle('show-all', open);
+        more.setAttribute('aria-expanded', open?'true':'false');
+        more.textContent = open ? 'weniger' : 'weitere …';
+      });
+    }
+    document.querySelectorAll('.groupAxisRadio').forEach(r=>r.addEventListener('change', ()=>clearFieldError(r.closest('.pn-field'))));
 
-    // The handle lives inside the tile's own <summary> for collapsible tiles
-    // (so it stays visible while collapsed, and reads as part of that tile's
-    // border). A plain click there must not also toggle the accordion open/
-    // closed — only an actual drag should do anything.
-    root.addEventListener('click', function(e){
-      if(handleFromEvent(e)) e.preventDefault();
+    /* ---------- Vorlagen ---------- */
+    document.querySelectorAll('[data-preset-id]').forEach(b=>{
+      b.addEventListener('click', ()=>{
+        const sel=document.getElementById('presetSelect');
+        if(!sel) return;
+        sel.value=b.getAttribute('data-preset-id');
+        if(typeof autoApplyPreset==='function') autoApplyPreset();
+      });
     });
 
-    root.addEventListener('dragstart', function(e){
-      var tile = tileFromEvent(e);
-      if(!tile || !tile.classList.contains('reorder-tile')){ e.preventDefault(); return; }
-      if(armedTile !== tile && !handleFromEvent(e)){ e.preventDefault(); return; }
-      dragSrc = tile;
-      tile.classList.add('dragging');
-      e.dataTransfer.effectAllowed = 'move';
-      try{ e.dataTransfer.setData('text/plain', tile.getAttribute('data-tile-key') || ''); }catch(err){}
+    /* ---------- Details: Kurzfassung ---------- */
+    function updateDetailsSummary(){
+      const el=document.getElementById('pnDetailsSummary');
+      if(!el) return;
+      const parts=[];
+      document.querySelectorAll('input[name="performance_option_ids[]"]:checked').forEach(cb=>{
+        const t=cb.parentElement.querySelector('span'); if(t) parts.push(t.textContent.trim());
+      });
+      ['pnSocial','phaseSelect','pnHomework'].forEach(id=>{
+        const s=document.getElementById(id);
+        if(s && parseInt(s.value||'0',10)>0) parts.push(s.options[s.selectedIndex].textContent.trim());
+      });
+      const nCrit=document.querySelectorAll('.criteria-chip-input:checked').length;
+      if(nCrit) parts.push(nCrit===1 ? '1 Kriterium' : nCrit+' Kriterien');
+      el.textContent = parts.length ? parts.join(' · ') : el.getAttribute('data-default');
+    }
+    const ds=document.getElementById('pnDetailsSummary');
+    if(ds) ds.setAttribute('data-default', ds.textContent);
+    form.addEventListener('change', updateDetailsSummary);
+    updateDetailsSummary();
+
+    /* ---------- Auswahl, Fenster, Leiste (assets/entry_ui.js) ---------- */
+    const UI=window.EntryUI;
+    const isMobile=()=>UI.isMobile();
+    const openSheet=()=>UI.open();
+    const closeSheet=(cancel)=>UI.close(cancel);
+    function updateBar(){
+      const ids=checkedIds();
+      if(selectedEl){
+        selectedEl.textContent = ids.length===0 ? 'Noch niemand ausgewählt'
+          : (ids.length<=3 ? ids.map(nameOf).join(' · ') : ids.length+' Personen ausgewählt');
+      }
+      const btn=document.getElementById('participationSaveBtn');
+      if(btn){
+        const base = btn.getAttribute('data-label-'+(form.getAttribute('data-relevance')||'graded')) || 'Speichern';
+        btn.textContent = (ids.length>1 && base==='Speichern') ? 'Für '+ids.length+' speichern' : base;
+      }
+      UI.refresh();
+    }
+    window.pnSelectionChanged=function(addedId, bulk){
+      UI.changed(addedId, bulk);
+      updateBar();
+      if(ids_nonempty()) clearFieldError();
+    };
+    function ids_nonempty(){ return checkedIds().length>0; }
+    UI.init({
+      count: ()=>checkedIds().length,
+      clear: ()=>clearStudentSelection(),
+      onView: ()=>syncSeatHighlights(),
+    });
+    document.addEventListener('cg:relevancechange', updateBar);
+    document.querySelectorAll('.studentCb').forEach(cb=>cb.addEventListener('change', ()=>{
+      // Listenansicht: ohne "Mehrere" ersetzt ein Häkchen die Auswahl.
+      if(cb.checked && !UI.multi){
+        document.querySelectorAll('.studentCb:checked').forEach(o=>{ if(o!==cb) o.checked=false; });
+      }
+      syncSeatHighlights(); updateCriteriaChipCounts();
+      window.pnSelectionChanged(cb.checked?cb.value:'');
+    }));
+
+    /* ---------- Pflichtfelder ---------- */
+    function validate(show){
+      const missing=[];
+      document.querySelectorAll('.has-error').forEach(el=>el.classList.remove('has-error'));
+      const mark=(sel)=>{ const el=document.querySelector(sel); if(el && show) el.classList.add('has-error'); };
+      if(!checkedIds().length){ missing.push('Person'); mark('.pn-students'); }
+      const imp=document.getElementById('impactSelect');
+      if(imp && !(parseInt(imp.value||'0',10)>0)){ missing.push('Eindruck'); mark('#pnFieldImpact'); }
+      const rea=document.getElementById('reasonSelect');
+      if(rea && !(parseInt(rea.value||'0',10)>0)){ missing.push('Anlass'); mark('#pnFieldReason'); }
+      if(!document.querySelector('.groupAxisRadio:checked')){ missing.push('Beobachtungsbereich'); mark('#pnFieldGroup'); }
+      const txt=document.getElementById('pnReasonText');
+      if(txt && txt.getAttribute('data-required')==='1' && !txt.value.trim()){ missing.push('kurze Beobachtung'); if(show) txt.closest('.pn-field').classList.add('has-error'); }
+      const toggle=document.getElementById('createLessonToggle');
+      const unit=document.getElementById('lessonUnit');
+      if(toggle && toggle.checked && unit && !/^\d{1,2}$/.test(unit.value.trim())){ missing.push('UE der neuen Stunde'); }
+      if(show){
+        errorEl.textContent = missing.length ? 'Noch offen: '+missing.join(', ')+'.' : '';
+        errorEl.hidden = !missing.length;
+      }
+      return missing;
+    }
+    function clearFieldError(){
+      // Ist die Fehlermeldung sichtbar, wird sie bei jeder Eingabe neu
+      // berechnet und verschwindet, sobald alles ausgefüllt ist.
+      if(errorEl && !errorEl.hidden) setTimeout(()=>validate(true), 0);
+    }
+    form.addEventListener('change', clearFieldError);
+    form.addEventListener('click', clearFieldError);
+    form.addEventListener('submit', e=>{
+      const submitter=e.submitter || document.activeElement;
+      const action=(document.getElementById('autoAction').value) || (submitter && submitter.name==='action' ? submitter.value : 'save_entry');
+      if(action!=='save_entry') return;
+      const missing=validate(true);
+      if(missing.length){
+        e.preventDefault();
+        if(missing.indexOf('UE der neuen Stunde')!==-1) document.getElementById('pnDetails').open=true;
+        if(missing[0]==='Person' && isMobile()){ closeSheet(false); document.querySelector('.pn-students').scrollIntoView({behavior:'smooth',block:'start'}); }
+        else { const first=document.querySelector('.pn-entry .has-error'); if(first) first.scrollIntoView({behavior:'smooth',block:'center'}); }
+      }
     });
 
-    root.addEventListener('dragend', function(){
-      if(dragSrc) dragSrc.classList.remove('dragging');
-      dragSrc = null;
-      armedTile = null;
-    });
-
-    root.addEventListener('dragover', function(e){
-      if(!dragSrc) return;
-      e.preventDefault();
-      var tile = tileFromEvent(e);
-      if(!tile || tile === dragSrc || !tile.classList.contains('reorder-tile')) return;
-      var rect = tile.getBoundingClientRect();
-      var next = (e.clientY - rect.top) > (rect.height / 2);
-      tile.parentNode.insertBefore(dragSrc, next ? tile.nextSibling : tile);
-    });
-
-    root.addEventListener('drop', function(e){
-      if(!dragSrc) return;
-      e.preventDefault();
-      dragSrc.classList.remove('dragging');
-      dragSrc = null;
-
-      var keys = [].map.call(root.querySelectorAll('.reorder-tile'), function(t){ return t.getAttribute('data-tile-key'); }).filter(Boolean);
-      if(!keys.length) return;
-
-      var tokenEl = document.querySelector('meta[name="csrf-token"]');
-      if(!tokenEl) return;
-
-      var fd = new FormData();
-      keys.forEach(function(k){ fd.append('order[]', k); });
-      fd.append('_csrf', tokenEl.getAttribute('content') || '');
-
-      fetch('<?php echo h($bp); ?>/teacher/participation_tile_order_save.php', {method:'POST', body:fd, credentials:'same-origin'})
-        .then(function(r){ return r.json().catch(function(){ return {ok:false}; }); })
-        .then(function(j){
-          if(!j || !j.ok){
-            window.alert('Die Reihenfolge konnte nicht gespeichert werden.');
-          }
-        })
-        .catch(function(){
-          window.alert('Die Reihenfolge konnte nicht gespeichert werden.');
-        });
-    });
+    // Nach einem Fehler vom Server mit bereits gewählten Personen: Fenster offen lassen.
+    if(form.getAttribute('data-open-sheet')==='1' && isMobile()) openSheet();
+    updateBar();
   })();
   </script>
 </div></div></div>

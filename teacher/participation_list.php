@@ -4,6 +4,7 @@ require_once __DIR__.'/../lib/events.php';
 require_once __DIR__.'/../lib/lbvo.php';
 require_once __DIR__.'/../lib/school_years.php';
 require_once __DIR__.'/../lib/schools.php';
+require_once __DIR__.'/../lib/learning_feedback.php';
 $u=require_role('teacher');
 $pdo=db();
 $bp=cfg()['base_path'];
@@ -20,6 +21,9 @@ $q=trim($_GET['q'] ?? '');
 
 $student_id=(int)($_GET['student_id'] ?? 0);
 $lesson_id=(int)($_GET['lesson_id'] ?? 0); // 0=all, -1=without lesson, >0 specific lesson
+// Filter Bewertungsrelevanz (Issue #4): '' = alle, sonst graded|formative|private
+$relevance_filter=(string)($_GET['relevance'] ?? '');
+if(!array_key_exists($relevance_filter, assessment_relevance_choices())) $relevance_filter='';
 $msg=(string)($_GET['msg'] ?? '');
 $err=(string)($_GET['err'] ?? '');
 
@@ -67,6 +71,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
       'student_id'=>(int)($_POST['student_id'] ?? 0),
       'lesson_id'=>(int)($_POST['lesson_id'] ?? 0),
       'q'=>trim((string)($_POST['q'] ?? '')),
+      'relevance'=>(string)($_POST['relevance'] ?? ''),
     ];
 
     if(!$post_class_id || !$post_subject_id){
@@ -185,7 +190,7 @@ if($class_id && $subject_id){
   $st->execute([$class_id,$subject_id,$from,$to]);
   $lessons=$st->fetchAll();
 
-  $sql="SELECT pe.id, pe.event_date, pe.reason_label, pe.rating,
+  $sql="SELECT pe.id, pe.event_date, pe.reason_label, pe.rating, pe.assessment_relevance,
                st.last_name, st.first_name,
                ls.lesson_date AS lesson_date, ls.lesson_unit AS lesson_unit, ls.topic AS lesson_topic
         FROM participation_events pe
@@ -205,6 +210,11 @@ if($class_id && $subject_id){
     $params[]=$lesson_id;
   } elseif($lesson_id<0){
     $sql.=" AND pe.lesson_id IS NULL";
+  }
+
+  if($relevance_filter!==''){
+    $sql.=" AND pe.assessment_relevance=?";
+    $params[]=$relevance_filter;
   }
 
   if($q!==''){
@@ -302,6 +312,15 @@ render_header('Mitarbeit bearbeiten',$u);
       <?php endforeach; ?>
     </select>
   </div>
+  <div>
+    <label class="muted">Wirkung auf die Note</label>
+    <select class="input" name="relevance">
+      <option value="">– alle –</option>
+      <?php foreach(assessment_relevance_choices() as $rv=>$rl): ?>
+        <option value="<?php echo h($rv); ?>" <?php echo $relevance_filter===$rv?'selected':''; ?>><?php echo h($rl); ?></option>
+      <?php endforeach; ?>
+    </select>
+  </div>
   <div style="flex:1">
     <label class="muted">Suche (optional)</label>
     <input class="input" name="q" value="<?php echo h($q); ?>" placeholder="z.B. Mayer">
@@ -349,6 +368,7 @@ render_header('Mitarbeit bearbeiten',$u);
     <input type="hidden" name="student_id" value="<?php echo (int)$student_id; ?>">
     <input type="hidden" name="lesson_id" value="<?php echo (int)$lesson_id; ?>">
     <input type="hidden" name="q" value="<?php echo h($q); ?>">
+    <input type="hidden" name="relevance" value="<?php echo h($relevance_filter); ?>">
     <button class="btn secondary">LBV-Tags für Klasse/Fach neu ermitteln</button>
     <div class="small muted" style="margin-top:6px">Die Neuberechnung umfasst alle Einträge der gewählten Klasse und des gewählten Fachs. Aktive Zusatzfilter dienen nur der Ansicht.</div>
   </form>
@@ -357,7 +377,7 @@ render_header('Mitarbeit bearbeiten',$u);
 <?php if($events): ?>
 <div style="height:12px"></div>
 <table class="table">
-  <thead><tr><th>Datum</th><th>Stunde</th><th>Schüler:in</th><th>Grund</th><th>Eindruck</th><th>LBV</th><th>Aktion</th></tr></thead>
+  <thead><tr><th>Datum</th><th>Stunde</th><th>Schüler:in</th><th>Grund</th><th>Eindruck</th><th>Wirkung</th><th>LBV</th><th>Aktion</th></tr></thead>
   <tbody>
     <?php foreach($events as $ev):
       $eid=(int)$ev['id'];
@@ -367,7 +387,7 @@ render_header('Mitarbeit bearbeiten',$u);
         <td data-label="Datum"><?php echo h($ev['event_date']); ?></td>
         <td data-label="Stunde">
           <?php if($ev['lesson_date']): ?>
-            <?php echo h($ev['lesson_date']); ?><?php echo $ev['lesson_unit']?(' · UE '.$ev['lesson_unit']):''; ?>
+            <?php echo h($ev['lesson_date']); ?><?php echo $ev['lesson_unit']?(' · UE '.h($ev['lesson_unit'])):''; ?>
             <?php if($ev['lesson_topic']): ?><br><span class="muted" style="font-size:12px"><?php echo h($ev['lesson_topic']); ?></span><?php endif; ?>
           <?php else: ?>
             <span class="muted">–</span>
@@ -376,6 +396,7 @@ render_header('Mitarbeit bearbeiten',$u);
         <td data-label="Schüler:in"><?php echo h($ev['last_name'].', '.$ev['first_name']); ?></td>
         <td data-label="Grund"><?php echo h($ev['reason_label']); ?></td>
         <td data-label="Eindruck"><?php echo h($ev['rating']); ?></td>
+        <td data-label="Wirkung"><?php $rel=assessment_relevance_normalize((string)($ev['assessment_relevance'] ?? '')); ?><span class="relevance-badge relevance-badge-<?php echo h($rel); ?>" title="<?php echo h(assessment_relevance_label($rel)); ?>"><?php echo h(assessment_relevance_short_label($rel)); ?></span></td>
         <td data-label="LBV"><?php echo $tags? h($tags) : '–'; ?></td>
         <td data-label="Aktion"><a class="btn small" href="<?php echo h($bp); ?>/teacher/participation_edit.php?id=<?php echo $eid; ?>">Bearbeiten</a></td>
       </tr>

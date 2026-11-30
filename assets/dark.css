@@ -758,3 +758,88 @@ html[data-theme="dark"] .choice-card:has(input:checked){
   background:#16281B;
   box-shadow:0 0 0 2px rgba(121,181,104,.2);
 }
+
+/* Formative Lernrückmeldung (Issue #4) */
+html[data-theme="dark"]{ --lf:#6fb1d1; --lf-soft:rgba(111,177,209,.12); --lf-ring:rgba(111,177,209,.4); --private:#b8b3a6; --private-soft:rgba(184,179,166,.12); }
+html[data-theme="dark"] .relevance-seg,
+html[data-theme="dark"] .lf-cell,
+html[data-theme="dark"] .lf-goal-chip,
+html[data-theme="dark"] .lf-level,
+html[data-theme="dark"] .lf-context{background:rgba(255,255,255,.03);color:var(--text);border-color:var(--border)}
+html[data-theme="dark"] .relevance-opt{color:var(--text);border-color:var(--border)}
+html[data-theme="dark"] .relevance-input:checked + .relevance-opt-formative,
+html[data-theme="dark"] .lf-goal-chip.selected,
+html[data-theme="dark"] .lf-level.selected{background:#2B6A87;border-color:#2B6A87;color:#fff}
+html[data-theme="dark"] .relevance-input:checked + .relevance-opt-private{background:#57544c;color:#fff}
+html[data-theme="dark"] .entry-mode-tabs{background:rgba(255,255,255,.05)}
+html[data-theme="dark"] .entry-mode-tab.is-active{background:var(--card)}
+html[data-theme="dark"] .lf-sheet,
+html[data-theme="dark"] .lf-sheet-actions,
+html[data-theme="dark"] .lf-multibar{background:var(--card)}
+html[data-theme="dark"] .lf-sheet-close{background:rgba(255,255,255,.06)}
+html[data-theme="dark"] .lf-cell.lf-picked{background:rgba(255,255,255,.05)}
+html[data-theme="dark"] .lf-sheet-actions .btn.main{background:#2B6A87}
+html[data-theme="dark"] .cs-seat.lf-has rect{fill:#18364a}
+html[data-theme="dark"] .lf-report-level{background:transparent}
+html[data-theme="dark"] .lf-level-bar i{background:rgba(255,255,255,.16)}
+html[data-theme="dark"] .lf-level-bar i.on{background:var(--lf)}
+html[data-theme="dark"] .lf-level.selected .lf-level-bar i.on{background:#fff}
+html[data-theme="dark"] .lf-goal-chip.lf-goal-new.selected{background:var(--lf-soft);color:var(--lf)}
+html[data-theme="dark"] .linklike.lf-del{color:#f19a9a}
+
+/* Mitarbeit erfassen – neuer Aufbau */
+html[data-theme="dark"] .pn-students,
+html[data-theme="dark"] .pn-entry,
+html[data-theme="dark"] .pn-mobilebar,
+html[data-theme="dark"] .pn-lbv[open] .pn-lbv-body,
+html[data-theme="dark"] .pn-info-body{background:var(--card);border-color:var(--border)}
+html[data-theme="dark"] .pn-seat,
+html[data-theme="dark"] .pn-chip,
+html[data-theme="dark"] .pn-impact,
+html[data-theme="dark"] .pn-tool,
+html[data-theme="dark"] .pn-student{background:rgba(255,255,255,.04);border-color:var(--border);color:var(--text)}
+html[data-theme="dark"] .pn-details,
+html[data-theme="dark"] .pn-sticky-note{background:rgba(255,255,255,.03);border-color:var(--border)}
+html[data-theme="dark"] .seatBox.is-rated,
+html[data-theme="dark"] .pn-student.student-already-rated{background:rgba(71,142,79,.18);border-color:rgba(71,142,79,.5)}
+html[data-theme="dark"] .seatBox.is-selected{background:rgba(255,255,255,.06)}
+html[data-theme="dark"] .pn-chip.is-on,
+html[data-theme="dark"] .pn-chip[aria-checked="true"],
+html[data-theme="dark"] .pn-impact.is-on,
+html[data-theme="dark"] .pn-tool[aria-pressed="true"],
+html[data-theme="dark"] .pn-chip-check:has(input:checked){background:#2F6F3A;border-color:#2F6F3A;color:#fff}
+html[data-theme="dark"] .pn-sheet-close{background:rgba(255,255,255,.08);color:var(--text)}
+html[data-theme="dark"] .pn-error{background:rgba(217,45,32,.15);color:#fda29b}
+html[data-theme="dark"] .pn-savebar,
+html[data-theme="dark"] .participation-save-bar{background:var(--card);border-color:var(--border)}
+html[data-theme="dark"] .pn-context-form{background:rgba(255,255,255,.03);border-color:var(--border)}
+html[data-theme="dark"] .pn-mode-feedback .pn-chip.is-on{background:#2B6A87;border-color:#2B6A87}
+
+/* Kontrastreiche Erfassungsfenster im dunklen Design (vgl. app.css) */
+html[data-theme="dark"][data-entry-contrast="high"] .pn-page{
+  --pc-ink:#f2f4f7; --pc-muted:#d0d5dd; --pc-line:rgba(255,255,255,.34); --pc-ctrl:rgba(255,255,255,.07);
+  --pc-rated-bg:rgba(71,142,79,.32); --pc-rated-bd:#6fae7a; --pc-rated-ink:#a6e3ae;
+}
+html[data-theme="dark"][data-entry-contrast="high"] .pn-page [data-tone="blue"],
+html[data-theme="dark"][data-entry-contrast="high"] .pn-page .pn-students{--tone-bg:rgba(84,148,220,.12);--tone-bd:rgba(84,148,220,.45);--tone-ac:#6aa6e6}
+html[data-theme="dark"][data-entry-contrast="high"] .pn-page [data-tone="green"]{--tone-bg:rgba(90,170,100,.12);--tone-bd:rgba(90,170,100,.45);--tone-ac:#74c27f}
+html[data-theme="dark"][data-entry-contrast="high"] .pn-page [data-tone="sand"]{--tone-bg:rgba(200,165,95,.12);--tone-bd:rgba(200,165,95,.45);--tone-ac:#d2b06c}
+html[data-theme="dark"][data-entry-contrast="high"] .pn-page [data-tone="teal"]{--tone-bg:rgba(70,180,180,.12);--tone-bd:rgba(70,180,180,.45);--tone-ac:#5fc4c4}
+html[data-theme="dark"][data-entry-contrast="high"] .pn-page [data-tone="amber"]{--tone-bg:rgba(230,150,70,.12);--tone-bd:rgba(230,150,70,.45);--tone-ac:#eba45c}
+html[data-theme="dark"][data-entry-contrast="high"] .pn-page [data-tone="slate"]{--tone-bg:rgba(255,255,255,.05);--tone-bd:rgba(255,255,255,.22);--tone-ac:#98a2b3}
+html[data-theme="dark"][data-entry-contrast="high"] .pn-page [data-tone="methoden"]{--tone-bg:rgba(80,150,190,.12);--tone-bd:rgba(80,150,190,.45);--tone-ac:#5fa3c7}
+html[data-theme="dark"][data-entry-contrast="high"] .pn-page [data-tone="sozial"]{--tone-bg:rgba(200,160,80,.12);--tone-bd:rgba(200,160,80,.45);--tone-ac:#c9a35a}
+html[data-theme="dark"][data-entry-contrast="high"] .pn-page [data-tone="selbst"]{--tone-bg:rgba(170,110,200,.12);--tone-bd:rgba(170,110,200,.45);--tone-ac:#b98ad3}
+html[data-theme="dark"][data-entry-contrast="high"] .pn-page .pn-entry-head{background:rgba(255,255,255,.06)}
+html[data-theme="dark"][data-entry-contrast="high"] .pn-page.pn-mode-feedback .pn-entry-head{background:rgba(43,106,135,.25)}
+html[data-theme="dark"][data-entry-contrast="high"] .pn-page.pn-mode-competence .pn-entry-head{background:rgba(255,255,255,.06)}
+html[data-theme="dark"][data-entry-contrast="high"] .pn-page .pn-kicker{color:var(--pc-muted)}
+html[data-theme="dark"][data-entry-contrast="high"] .pn-page .pn-savebar{background:rgba(255,255,255,.05)}
+html[data-theme="dark"][data-entry-contrast="high"] .pn-page .seatBox.is-selected{background:rgba(255,255,255,.1)}
+html[data-theme="dark"][data-entry-contrast="high"] .pn-mobilebar{border-top-color:rgba(255,255,255,.34)}
+
+/* Lehrer-Dashboard im dunklen Design */
+html[data-theme="dark"] .db-main-foot{background:rgba(255,255,255,.03)}
+html[data-theme="dark"] .db-week{background:rgba(255,255,255,.04)}
+html[data-theme="dark"] .db-week-btn:hover{background:rgba(255,255,255,.08)}
+html[data-theme="dark"] .db-tile,html[data-theme="dark"] .db-tile b{color:var(--text)}

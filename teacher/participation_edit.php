@@ -6,6 +6,7 @@ require_once __DIR__.'/../lib/participation_presets.php';
 require_once __DIR__.'/../lib/participation_observation_groups.php';
 require_once __DIR__.'/../lib/participation_pedagogical_mode.php';
 require_once __DIR__.'/../lib/school_years.php';
+require_once __DIR__.'/../lib/learning_feedback.php';
 
 $u=require_role('teacher');
 $pdo=db();
@@ -227,6 +228,7 @@ $form_social_id=(int)($e['social_form_option_id'] ?? 0);
 $form_phase_id=(int)($e['phase_option_id'] ?? 0);
 $form_hw_id=(int)($e['homework_option_id'] ?? 0);
 $form_reason_text=(string)($e['reason_text'] ?? '');
+$form_relevance=assessment_relevance_normalize((string)($e['assessment_relevance'] ?? 'graded'));
 $preset_name_input=trim((string)($_POST['preset_name'] ?? ''));
 _participation_edit_append_stored_options_by_ids($pdo,$perfs,$selPerfs,'performance');
 _participation_edit_append_stored_options_by_ids($pdo,$groups,$selGroups,'observation_group');
@@ -275,6 +277,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     $form_phase_id=(int)($_POST['phase_option_id'] ?? 0);
     $form_hw_id=(int)($_POST['homework_option_id'] ?? 0);
     $form_reason_text=trim((string)($_POST['reason_text'] ?? ''));
+    $form_relevance=assessment_relevance_normalize((string)($_POST['assessment_relevance'] ?? $form_relevance));
     $selCriteria=array_map('intval',(array)($_POST['criteria_ids'] ?? []));
     $selPerfs=array_map('intval',(array)($_POST['performance_option_ids'] ?? []));
     // Zwei moegliche Formen: das Achse-1-Radio (group_axis1_id) oder - im
@@ -354,6 +357,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     $reason_text=$form_reason_text;
 
     if(!$new_student_id) $err='Bitte Schüler:in wählen.';
+    elseif($new_student_id!==(int)$e['student_id'] && !class_has_all_students($pdo,$class_id,[$new_student_id])) $err='Die gewählte Person gehört nicht zu dieser Klasse.';
     elseif(!$event_date) $err='Bitte Datum wählen.';
     elseif(!$reason_id) $err='Bitte Grund wählen.';
     elseif(!$impact_id) $err='Bitte Eindruck/Relevanz wählen.';
@@ -384,14 +388,14 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
               reason_option_id=?, reason_label=?,
               impact_option_id=?, rating=?, impact_kind=?,
               social_form_option_id=?, phase_option_id=?, homework_option_id=?,
-              reason_text=?
+              reason_text=?, assessment_relevance=?
           WHERE id=? AND teacher_id=?")
           ->execute([
             $new_student_id, $event_date, $new_lesson_id,
             $reason_option_id_for_db, $reason_label,
             $impact_option_id_for_db, $impact_label, $impact_kind,
             ($social_id?:null), ($phase_id?:null), ($hw_id?:null),
-            ($reason_text?:null),
+            ($reason_text?:null), $form_relevance,
             $id, (int)$u['id']
           ]);
 
@@ -559,7 +563,7 @@ render_header('Mitarbeit bearbeiten',$u);
         <label class="muted">Schüler:in</label>
         <select class="input" name="student_id" required>
           <?php foreach($students as $s): $sid=(int)$s['id']; ?>
-            <option value="<?php echo $sid; ?>" <?php echo $sid===$form_student_id?'selected':''; ?>><?php echo h($s['last_name'].', '.$s['first_name']); ?></option>
+            <option value="<?php echo (int)$sid; ?>" <?php echo $sid===$form_student_id?'selected':''; ?>><?php echo h($s['last_name'].', '.$s['first_name']); ?></option>
           <?php endforeach; ?>
         </select>
       </div>
@@ -624,7 +628,7 @@ render_header('Mitarbeit bearbeiten',$u);
       <div class="multi-grid">
         <?php foreach($perfs as $o): $oid=(int)$o['id']; ?>
           <label class="multi-item">
-            <input type="checkbox" name="performance_option_ids[]" value="<?php echo $oid; ?>" <?php echo in_array($oid,$selPerfs,true)?'checked':''; ?>>
+            <input type="checkbox" name="performance_option_ids[]" value="<?php echo (int)$oid; ?>" <?php echo in_array($oid,$selPerfs,true)?'checked':''; ?>>
             <span><?php echo h(_participation_edit_option_display_label($o)); ?></span>
           </label>
         <?php endforeach; ?>
@@ -633,7 +637,7 @@ render_header('Mitarbeit bearbeiten',$u);
 
     <div style="height:12px"></div>
     <label class="muted">Kurze Beobachtung / Anlass</label>
-    <input class="input" name="reason_text" value="<?php echo h($form_reason_text); ?>" placeholder="z.B. Falllösung sauber erklärt.">
+    <textarea class="input" name="reason_text" rows="5" style="min-height:7.5em;resize:vertical" oninput="this.style.height='auto';this.style.height=(this.scrollHeight+2)+'px'" placeholder="z.B. Falllösung sauber erklärt."><?php echo h($form_reason_text); ?></textarea>
 
     <div style="height:12px"></div>
     <?php $groupSelectionIsLegacy = $selGroups!==[] && !participation_observation_group_selection_conforms($groups,$selGroups); ?>
@@ -649,7 +653,7 @@ render_header('Mitarbeit bearbeiten',$u);
         <div class="multi-grid">
           <?php foreach($groups as $o): $oid=(int)$o['id']; ?>
             <label class="multi-item">
-              <input class="groupCb" type="checkbox" name="group_option_ids[]" value="<?php echo $oid; ?>" <?php echo in_array($oid,$selGroups,true)?'checked':''; ?>>
+              <input class="groupCb" type="checkbox" name="group_option_ids[]" value="<?php echo (int)$oid; ?>" <?php echo in_array($oid,$selGroups,true)?'checked':''; ?>>
               <span><?php echo h(_participation_edit_option_display_label($o)); ?></span>
             </label>
           <?php endforeach; ?>
@@ -661,7 +665,7 @@ render_header('Mitarbeit bearbeiten',$u);
           <div class="axis-btn-row axis-btn-row-stepped">
             <?php foreach($groupsAxis1 as $o): $oid=(int)$o['id']; $inputId='obs_axis1_'.$oid; ?>
               <div class="axis-btn-item">
-                <input class="groupAxisRadio axis-btn-input" type="radio" id="<?php echo h($inputId); ?>" name="group_axis1_id" value="<?php echo $oid; ?>" required <?php echo in_array($oid,$selGroups,true)?'checked':''; ?>>
+                <input class="groupAxisRadio axis-btn-input" type="radio" id="<?php echo h($inputId); ?>" name="group_axis1_id" value="<?php echo (int)$oid; ?>" required <?php echo in_array($oid,$selGroups,true)?'checked':''; ?>>
                 <label class="axis-btn" for="<?php echo h($inputId); ?>"><?php echo h(_participation_edit_option_display_label($o)); ?></label>
               </div>
             <?php endforeach; ?>
@@ -723,7 +727,7 @@ render_header('Mitarbeit bearbeiten',$u);
             <div class="multi-grid">
               <?php foreach($criteria as $c): $cid=(int)$c['id']; ?>
                 <label class="multi-item">
-                  <input type="checkbox" name="criteria_ids[]" value="<?php echo $cid; ?>" <?php echo in_array($cid,$selCriteria,true)?'checked':''; ?>>
+                  <input type="checkbox" name="criteria_ids[]" value="<?php echo (int)$cid; ?>" <?php echo in_array($cid,$selCriteria,true)?'checked':''; ?>>
                   <span><?php echo h(($c['category']?($c['category'].': '):'').$c['label']); ?></span>
                 </label>
               <?php endforeach; ?>
@@ -749,10 +753,14 @@ render_header('Mitarbeit bearbeiten',$u);
       <div class="small muted" style="margin-top:6px">Gespeichert werden Grund, Eindruck, Beobachtungsbereich, Leistungsart, Sozialform, Unterrichtsphase, Hausübung, Kurzbeschreibung und Kriterien. Schüler:in, Datum und Stunde bleiben außen vor. Presets gelten pro Fach.</div>
     </fieldset>
 
-    <div style="height:14px"></div>
-    <button class="btn" name="action" value="save">Speichern</button>
-    <a class="btn secondary" href="<?php echo h($bp); ?>/teacher/participation_list.php?class_id=<?php echo (int)$class_id; ?>&subject_id=<?php echo (int)$subject_id; ?>">Zur Liste</a>
-    <button class="btn secondary" name="action" value="delete" onclick="return confirm('Eintrag wirklich löschen?')">Löschen</button>
+    <div class="participation-save-bar" style="position:static">
+      <?php echo assessment_relevance_control($form_relevance, 'peRelevance', 'participationEditSaveBtn'); ?>
+      <div class="participation-save-actions">
+        <button class="btn" name="action" value="save" id="participationEditSaveBtn">Speichern</button>
+        <a class="btn secondary" href="<?php echo h($bp); ?>/teacher/participation_list.php?class_id=<?php echo (int)$class_id; ?>&subject_id=<?php echo (int)$subject_id; ?>">Zur Liste</a>
+        <button class="btn secondary" name="action" value="delete" onclick="return confirm('Eintrag wirklich löschen?')">Löschen</button>
+      </div>
+    </div>
   </form>
 
   <script>
