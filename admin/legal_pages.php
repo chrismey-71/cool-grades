@@ -3,6 +3,8 @@ require_once __DIR__.'/../lib/layout.php';
 require_once __DIR__.'/../lib/legal_pages.php';
 
 $u = require_role('admin');
+require_once __DIR__.'/../lib/schools.php';
+require_admin_installation_access(db(), $u);
 $bp = cfg()['base_path'] ?? '';
 
 $msg = '';

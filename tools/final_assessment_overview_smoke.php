@@ -1,4 +1,5 @@
 <?php
+if(PHP_SAPI !== 'cli'){ http_response_code(404); exit; } // nur Kommandozeile
 require_once __DIR__.'/../lib/final_assessments.php';
 
 function fa_overview_assert_same($expected, $actual, string $message): void {

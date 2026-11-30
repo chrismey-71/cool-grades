@@ -146,7 +146,16 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
       $u=current_user();
     } else {
       // default: password change
+      // Aktuelles Passwort verlangen: Eine offen gelassene Sitzung (z. B. am
+      // Lehrer-PC im Klassenraum) darf nicht reichen, um das Konto zu übernehmen.
+      if(!password_verify((string)($_POST['current_password'] ?? ''), (string)($u['pass_hash'] ?? ''))){
+        throw new Exception('Das aktuelle Passwort ist nicht korrekt.');
+      }
+      if(hash_equals((string)($_POST['current_password'] ?? ''), (string)($_POST['new_password'] ?? ''))){
+        throw new Exception('Das neue Passwort muss sich vom aktuellen unterscheiden.');
+      }
       change_password((int)$u['id'], (string)($_POST['new_password']??''));
+      session_regenerate_id(true);
       emit_event('password_change',[]);
       $msg='Passwort geändert.';
       $u=current_user();
@@ -569,8 +578,11 @@ render_header('Konto',$u);
     <input type="hidden" name="action" value="password">
     <div class="settings-panel-title">Passwort ändern <span class="setting-impact">Sicherheit</span></div>
     <div class="small muted settings-panel-note">Dieser Bereich ändert ausschließlich dein Passwort. Persönliche Einstellungen werden oben separat gespeichert.</div>
-    <label class="muted">Neues Passwort</label>
-    <input class="input" type="password" name="new_password" required autocomplete="new-password">
+    <label class="muted" for="accountCurrentPassword">Aktuelles Passwort</label>
+    <input class="input" type="password" id="accountCurrentPassword" name="current_password" required autocomplete="current-password">
+    <div style="height:8px"></div>
+    <label class="muted" for="accountNewPassword">Neues Passwort</label>
+    <input class="input" type="password" id="accountNewPassword" name="new_password" required autocomplete="new-password">
     <div class="small muted settings-panel-note">Erforderlich: <?php echo h(password_policy_summary()); ?>.</div>
     <div style="height:12px"></div><button class="btn secondary">Passwort ändern</button>
   </form>

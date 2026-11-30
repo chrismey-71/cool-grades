@@ -13,7 +13,9 @@ function login_last_error(?string $message = null): string {
 
 function start_session(): void {
   if (session_status()===PHP_SESSION_ACTIVE) return;
-  $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off');
+  // Auch hinter einem Reverse-Proxy (X-Forwarded-Proto) das Cookie als
+  // „Secure“ markieren, damit es nie unverschlüsselt übertragen wird.
+  $https = security_is_https_request();
   session_name(cfg()['session_name'] ?? 'coolgrades_sid');
   ini_set('session.use_strict_mode', '1');
   session_set_cookie_params([
@@ -83,8 +85,8 @@ function deny_with_popup(string $message, string $fallback = '/dashboard.php'): 
   ]);
   $bp = cfg()['base_path'] ?? '';
   $target = $bp . $fallback;
-  $jsMessage = json_encode($message, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-  $jsTarget = json_encode($target, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+  $jsMessage = json_encode($message, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP);
+  $jsTarget = json_encode($target, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP);
   http_response_code(403);
   security_send_headers();
   echo '<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Keine Berechtigung</title></head><body>';

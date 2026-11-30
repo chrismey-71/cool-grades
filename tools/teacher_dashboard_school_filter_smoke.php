@@ -1,4 +1,5 @@
 <?php
+if(PHP_SAPI !== 'cli'){ http_response_code(404); exit; } // nur Kommandozeile
 require_once __DIR__.'/../lib/schools.php';
 require_once __DIR__.'/../lib/school_years.php';
 

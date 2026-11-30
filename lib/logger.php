@@ -65,6 +65,7 @@ function app_log_write(string $channel, array $row): void {
     }
 
     $file = app_log_file($channel);
+    app_log_rotate($file);
     $line = json_encode($row, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     if (!is_string($line) || $line === '') {
       $line = '{"ts":"'.date('c').'","level":"error","msg":"logger serialization failed"}';
@@ -84,6 +85,29 @@ function app_log_write(string $channel, array $row): void {
     error_log('COOL-Grades logger failure: '.$e->getMessage());
   }finally{
     $writing = false;
+  }
+}
+
+/**
+ * Protokolle enthalten Benutzernamen, IP-Adressen und Seitenaufrufe (mit
+ * Klassen-/Schüler-IDs) und sollen nicht unbegrenzt wachsen
+ * (Datenminimierung). Ab 5 MB wird die Datei zu *.1 umbenannt (die ältere
+ * *.1 entfällt); eine *.1, die älter als die Aufbewahrungsfrist ist
+ * (Einstellung „event_retention_days“, Standard 30 Tage), wird gelöscht.
+ */
+function app_log_rotate(string $file): void {
+  static $checked = [];
+  if (isset($checked[$file])) return;
+  $checked[$file] = true;
+  $old = $file.'.1';
+  $days = 30;
+  try{
+    if (function_exists('app_setting_get')) $days = max(1, (int)app_setting_get('event_retention_days', 30));
+  }catch(Throwable $e){ $days = 30; }
+  if (is_file($old) && (time() - (int)@filemtime($old)) > $days * 86400) @unlink($old);
+  if (is_file($file) && (int)@filesize($file) > 5 * 1024 * 1024) {
+    if (is_file($old)) @unlink($old);
+    @rename($file, $old);
   }
 }
 

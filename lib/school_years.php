@@ -172,6 +172,28 @@ function load_class_students(PDO $pdo, int $classId, bool $includeInactive = fal
   return $st->fetchAll();
 }
 
+/**
+ * Liefert von den übergebenen Schüler-IDs nur jene, die in dieser Klasse
+ * eingeschrieben sind (class_enrollments, jeder Status). Schützt alle
+ * Speicherwege davor, über manipulierte Formulardaten Einträge für
+ * Schüler:innen fremder Klassen anzulegen oder umzuhängen.
+ */
+function class_enrolled_student_ids(PDO $pdo, int $classId, array $studentIds): array {
+  $ids = array_values(array_unique(array_filter(array_map('intval', $studentIds), static fn(int $v): bool => $v > 0)));
+  if($classId <= 0 || !$ids) return [];
+  $in = implode(',', array_fill(0, count($ids), '?'));
+  $st = $pdo->prepare("SELECT DISTINCT student_id FROM class_enrollments WHERE class_id=? AND student_id IN ($in)");
+  $st->execute(array_merge([$classId], $ids));
+  $found = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
+  return array_values(array_filter($ids, static fn(int $v): bool => in_array($v, $found, true)));
+}
+
+/** true, wenn alle übergebenen IDs zur Klasse gehören (und mindestens eine übergeben wurde). */
+function class_has_all_students(PDO $pdo, int $classId, array $studentIds): bool {
+  $ids = array_values(array_unique(array_filter(array_map('intval', $studentIds), static fn(int $v): bool => $v > 0)));
+  return $ids && count(class_enrolled_student_ids($pdo, $classId, $ids)) === count($ids);
+}
+
 function class_context(PDO $pdo, int $classId): ?array {
   if($classId <= 0) return null;
   $st = $pdo->prepare("SELECT c.*, sp.label AS school_year_label, sp.archived AS school_year_archived, sp.is_current AS school_year_is_current

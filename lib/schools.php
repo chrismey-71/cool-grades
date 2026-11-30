@@ -114,6 +114,24 @@ function require_admin_school_access(PDO $pdo, $admin, int $schoolId): void {
   exit('Keine Berechtigung für diese Schule.');
 }
 
+/**
+ * Installationsweite Einstellungen (Protokolle, Sicherheitsregeln,
+ * Rechtstexte) betreffen alle Schulen. Sie dürfen nur Administrator:innen
+ * ohne Schulbeschränkung ändern bzw. einsehen – oder solche, die allen
+ * vorhandenen Schulen zugeordnet sind (typisch bei nur einer Schule).
+ */
+function admin_can_manage_installation(PDO $pdo, $admin): bool {
+  if(admin_is_superadmin($pdo,$admin)) return true;
+  $all=array_map('intval',array_column($pdo->query("SELECT id FROM schools")->fetchAll(),'id'));
+  return !array_diff($all, admin_assigned_school_ids($pdo,$admin));
+}
+
+function require_admin_installation_access(PDO $pdo, $admin): void {
+  if(admin_can_manage_installation($pdo,$admin)) return;
+  http_response_code(403);
+  exit('Diese Einstellung gilt für alle Schulen und ist nur für Administrator:innen ohne Schulbeschränkung zugänglich.');
+}
+
 function admin_allowed_school_ids(PDO $pdo, $admin): array {
   if(admin_is_superadmin($pdo,$admin)){
     $rows=$pdo->query("SELECT id FROM schools ORDER BY id")->fetchAll();

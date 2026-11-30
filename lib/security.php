@@ -17,6 +17,10 @@ function security_send_headers(): void {
   header('X-Content-Type-Options: nosniff');
   header('Referrer-Policy: strict-origin-when-cross-origin');
   header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
+  // Seiten mit Schüler:innendaten nicht im Browser- oder Proxy-Cache ablegen
+  // (gemeinsam genutzte Schul-PCs, Zurück-Taste nach dem Abmelden).
+  header('Cache-Control: no-store, private');
+  header('Pragma: no-cache');
 
   if (security_is_https_request()) {
     header('Strict-Transport-Security: max-age=31536000');

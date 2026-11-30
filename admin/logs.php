@@ -4,6 +4,8 @@ require_once __DIR__.'/../lib/events.php';
 require_once __DIR__.'/../lib/logger.php';
 
 $u = require_role('admin');
+require_once __DIR__.'/../lib/schools.php';
+require_admin_installation_access(db(), $u);
 $bp = cfg()['base_path'] ?? '';
 
 /**

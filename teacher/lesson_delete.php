@@ -17,6 +17,9 @@ $lesson_id=(int)($_POST['lesson_id'] ?? 0);
 $return=(string)($_POST['return'] ?? '');
 
 function _starts_with($haystack,$needle){
+  // Nur Pfade innerhalb der App zulassen; "//host" oder "/\\host" wären
+  // Weiterleitungen auf fremde Seiten.
+  if(preg_match('#^/[/\\\\]#',$haystack) || preg_match('#[\r\n]#',$haystack)) return false;
   return $needle!=='' && substr($haystack,0,strlen($needle))===$needle;
 }
 

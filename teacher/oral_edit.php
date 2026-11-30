@@ -89,6 +89,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     $form_weight=assessment_weight_multiplier_normalize($_POST['weight_multiplier'] ?? $form_weight);
 
     if(!$form_student_id) $err='Bitte Schüler:in wählen.';
+    elseif($form_student_id!==(int)$oral['student_id'] && !class_has_all_students($pdo,(int)$oral['class_id'],[$form_student_id])) $err='Die gewählte Person gehört nicht zu dieser Klasse.';
     elseif(!$form_date) $err='Bitte Datum wählen.';
     elseif($form_grade==='' || !preg_match('/^[1-5]$/', $form_grade)) $err='Bitte eine Note (1–5) wählen.';
 

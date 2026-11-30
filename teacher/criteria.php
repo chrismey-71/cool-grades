@@ -12,9 +12,29 @@ $subjects = $pdo->query("SELECT id,code,name FROM subjects ORDER BY code")->fetc
 $msg='';
 $err='';
 
+// Lehrkräfte dürfen nur eigene Kriteriensets und deren Kriterien ändern.
+// Globale Sets und Sets anderer Lehrkräfte bleiben unberührt.
+function teacher_owns_criteria_set(PDO $pdo, int $teacherId, int $setId): bool {
+  $st=$pdo->prepare("SELECT 1 FROM criteria_sets WHERE id=? AND scope='teacher' AND teacher_id=? LIMIT 1");
+  $st->execute([$setId,$teacherId]);
+  return (bool)$st->fetchColumn();
+}
+function teacher_owns_criterion(PDO $pdo, int $teacherId, int $criterionId): bool {
+  $st=$pdo->prepare("SELECT 1 FROM criteria c JOIN criteria_sets cs ON cs.id=c.criteria_set_id
+                     WHERE c.id=? AND cs.scope='teacher' AND cs.teacher_id=? LIMIT 1");
+  $st->execute([$criterionId,$teacherId]);
+  return (bool)$st->fetchColumn();
+}
+
 if($_SERVER['REQUEST_METHOD']==='POST'){
   verify_csrf();
   $a=$_POST['action']??'';
+  if($a==='add' && !teacher_owns_criteria_set($pdo,(int)$u['id'],(int)($_POST['set_id']??0))){
+    http_response_code(403); exit('Keine Berechtigung für dieses Kriterienset.');
+  }
+  if(in_array($a,['toggle','delete','restore'],true) && !teacher_owns_criterion($pdo,(int)$u['id'],(int)($_POST['id']??0))){
+    http_response_code(403); exit('Keine Berechtigung für dieses Kriterium.');
+  }
 
   if($a==='create_set'){
     $name=trim($_POST['name']??'');

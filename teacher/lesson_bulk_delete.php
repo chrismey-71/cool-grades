@@ -34,6 +34,7 @@ verify_csrf();
 $return=(string)($_POST['return'] ?? '');
 
 function _bulk_starts_with($haystack,$needle){
+  if(preg_match('#^/[/\\\\]#',$haystack) || preg_match('#[\r\n]#',$haystack)) return false;
   return $needle!=='' && substr($haystack,0,strlen($needle))===$needle;
 }
 

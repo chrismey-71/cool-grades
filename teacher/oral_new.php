@@ -49,6 +49,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
   verify_csrf();
 
   if(!$form_student_id){ $err='Bitte Schüler:in wählen.'; $fieldErrors['student_id']='Bitte Schüler:in wählen.'; }
+  elseif(!class_has_all_students($pdo,$class_id,[$form_student_id])){ $err='Die gewählte Person gehört nicht zu dieser Klasse.'; $fieldErrors['student_id']=$err; }
   elseif(!$form_date){ $err='Bitte Datum wählen.'; $fieldErrors['assessment_date']='Bitte Datum wählen.'; }
   elseif($form_grade==='' || !preg_match('/^[1-5]$/', $form_grade)){ $err='Bitte eine Note (1–5) wählen.'; $fieldErrors['grade']='Bitte eine Note (1–5) wählen.'; }
 

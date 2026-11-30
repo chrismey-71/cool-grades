@@ -64,27 +64,72 @@ function webuntis_normalize_code(string $code): string {
  * Never logs the URL itself – only a masked form – so the token cannot
  * leak into logs on failure.
  */
+/**
+ * Prüft, dass eine Abruf-Adresse ins öffentliche Internet zeigt. Ohne diese
+ * Prüfung könnte über das Feld „iCal-Link“ der Server dazu gebracht werden,
+ * interne Dienste abzufragen (z. B. http://127.0.0.1:…, Router, Cloud-
+ * Metadaten) – sogenannte Server-Side Request Forgery.
+ * Rückgabe: [host, ip, port] für das Festlegen der Verbindung (CURLOPT_RESOLVE).
+ */
+function webuntis_public_url_target(string $url): array {
+  $parts = parse_url($url);
+  $scheme = strtolower((string)($parts['scheme'] ?? ''));
+  $host = (string)($parts['host'] ?? '');
+  if (!in_array($scheme, ['http', 'https'], true) || $host === '' || isset($parts['user']) || isset($parts['pass'])) {
+    throw new RuntimeException('Ungültiger iCal-Link.');
+  }
+  $port = (int)($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
+  if (!in_array($port, [80, 443, 8080, 8443], true)) {
+    throw new RuntimeException('Der iCal-Link verwendet einen nicht erlaubten Port.');
+  }
+  $hostClean = trim($host, '[]');
+  $ips = filter_var($hostClean, FILTER_VALIDATE_IP) ? [$hostClean] : (gethostbynamel($hostClean) ?: []);
+  if (!$ips) throw new RuntimeException('Der Server des iCal-Links wurde nicht gefunden.');
+  foreach ($ips as $ip) {
+    // IPv4 in IPv6 verpackt (::ffff:127.0.0.1) wie IPv4 prüfen
+    $bin = @inet_pton($ip);
+    if ($bin !== false && strlen($bin) === 16 && substr($bin, 0, 12) === str_repeat("\0", 10)."\xff\xff") {
+      $ip = (string)inet_ntop(substr($bin, 12));
+    }
+    if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+      throw new RuntimeException('Der iCal-Link zeigt auf eine interne Adresse und wird nicht abgerufen.');
+    }
+  }
+  return [$hostClean, $ips[0], $port];
+}
+
 function webuntis_fetch_ical(string $url): string {
   if ($url === '' || !preg_match('#^https?://#i', $url)) {
     throw new RuntimeException('Ungültiger iCal-Link.');
   }
-  $ch = curl_init($url);
-  curl_setopt_array($ch, [
-    CURLOPT_RETURNTRANSFER => true,
-    CURLOPT_FOLLOWLOCATION => true,
-    CURLOPT_MAXREDIRS => 3,
-    CURLOPT_TIMEOUT => 20,
-    CURLOPT_CONNECTTIMEOUT => 10,
-    CURLOPT_SSL_VERIFYPEER => true,
-    CURLOPT_SSL_VERIFYHOST => 2,
-    CURLOPT_HTTPHEADER => ['Accept: text/calendar, text/plain, */*'],
-    CURLOPT_USERAGENT => 'COOL-Grades/1.0 (+WebUntis iCal import)',
-  ]);
-  $body = curl_exec($ch);
-  $errno = curl_errno($ch);
-  $error = curl_error($ch);
-  $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-  curl_close($ch);
+  // Weiterleitungen werden einzeln geprüft (höchstens drei), damit eine
+  // öffentliche Adresse nicht auf eine interne umleiten kann.
+  $body = false; $errno = 0; $status = 0;
+  for ($hop = 0; $hop <= 3; $hop++) {
+    [$host, $ip, $port] = webuntis_public_url_target($url);
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+      CURLOPT_RETURNTRANSFER => true,
+      CURLOPT_FOLLOWLOCATION => false,
+      CURLOPT_TIMEOUT => 20,
+      CURLOPT_CONNECTTIMEOUT => 10,
+      CURLOPT_SSL_VERIFYPEER => true,
+      CURLOPT_SSL_VERIFYHOST => 2,
+      CURLOPT_RESOLVE => [$host.':'.$port.':'.(str_contains($ip, ':') ? '['.$ip.']' : $ip)],
+      CURLOPT_HTTPHEADER => ['Accept: text/calendar, text/plain, */*'],
+      CURLOPT_USERAGENT => 'COOL-Grades/1.0 (+WebUntis iCal import)',
+    ]);
+    if (defined('CURLOPT_PROTOCOLS') && defined('CURLPROTO_HTTP') && defined('CURLPROTO_HTTPS')) {
+      curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+    }
+    $body = curl_exec($ch);
+    $errno = curl_errno($ch);
+    $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $next = (string)curl_getinfo($ch, CURLINFO_REDIRECT_URL);
+    curl_close($ch);
+    if ($errno !== 0 || $status < 300 || $status >= 400 || $next === '') break;
+    $url = $next;
+  }
 
   if ($errno !== 0) {
     app_log('warn', 'webuntis ical fetch failed (transport)', ['host' => (string)parse_url($url, PHP_URL_HOST), 'curl_errno' => $errno]);
