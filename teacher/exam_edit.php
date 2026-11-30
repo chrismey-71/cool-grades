@@ -77,8 +77,15 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
               ->execute([$date,$title,$id,(int)$u['id']]);
         }
 
-        // Replace grades
-        $pdo->prepare("DELETE FROM exam_grades WHERE exam_id=?")->execute([$id]);
+        // Noten nur für die im Formular angezeigten (aktiven) Schüler:innen
+        // ersetzen. Noten von Personen, die die Klasse inzwischen verlassen
+        // haben oder deaktiviert sind, erscheinen nicht im Formular und
+        // bleiben deshalb unverändert erhalten (früher wurden sie gelöscht).
+        $formStudentIds=array_map(static fn($s)=>(int)$s['id'],$students);
+        if($formStudentIds){
+          $in=implode(',',array_fill(0,count($formStudentIds),'?'));
+          $pdo->prepare("DELETE FROM exam_grades WHERE exam_id=? AND student_id IN ($in)")->execute(array_merge([$id],$formStudentIds));
+        }
         $ins=$pdo->prepare("INSERT INTO exam_grades (exam_id,student_id,grade,tendency,remark) VALUES (?,?,?,?,?)");
         foreach($students as $s){
           $sid=(int)$s['id'];
@@ -198,6 +205,12 @@ render_header('Besondere schriftliche Leistungsfeststellung bearbeiten',$u);
     </div>
 
     <div style="height:12px"></div>
+    <?php
+      $hiddenGradeCount=count(array_diff(array_keys($grades), array_map(static fn($s)=>(int)$s['id'],$students)));
+      if($hiddenGradeCount>0):
+    ?>
+      <div class="small muted" style="margin-bottom:8px"><?php echo (int)$hiddenGradeCount; ?> <?php echo $hiddenGradeCount===1?'Note einer Person, die nicht mehr aktiv in der Klasse ist, bleibt':'Noten von Personen, die nicht mehr aktiv in der Klasse sind, bleiben'; ?> beim Speichern unverändert erhalten.</div>
+    <?php endif; ?>
     <table class="table">
       <thead><tr><th>Schüler:in</th><th>Note (1–5)</th><th>Tendenz</th><th>Bemerkung</th></tr></thead>
       <tbody>
