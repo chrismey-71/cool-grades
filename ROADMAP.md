@@ -14,6 +14,14 @@ Grundsatz: COOL-Grades unterstützt Lehrkräfte bei Dokumentation, Auswertung un
 
 ### 1. Formative Lernrückmeldung
 
+**Stand:** im aktuellen Entwicklungsstand umgesetzt (siehe CHANGELOG, Abschnitt „Unreleased“), noch nicht veröffentlicht. Getroffene Entscheidungen zu den offenen Punkten aus #4:
+
+- Lernrückmeldungen haben eigene Tabellen (`learning_goals`, `learning_feedback`) statt einer Erweiterung der Kompetenz-Beobachtung, damit Lernziele wiederverwendbar sind und #8 und #10 daran anknüpfen können.
+- Private Notizen erscheinen nur in der Webansicht und nur für die Lehrkraft, die sie angelegt hat, nie in Druckansicht oder PDF.
+- Das Lernziel ist Pflicht; zusätzlich muss der Lernstand oder ein Text ausgefüllt sein.
+- Der Lernstand wird als Stufe ohne Notencharakter (noch nicht / teilweise / weitgehend / sicher erreicht) plus optionalem Text erfasst, damit #10 eine Entwicklung je Lernziel zeigen kann.
+- Erfasst wird in einem eigenen Fenster „Lernrückmeldung“; in der Mitarbeitserfassung bleibt nur die Kennzeichnung „Zählt für die Note / Nur Lernrückmeldung / Private Notiz“.
+
 GitHub-Issue: [#4 Formative Lernrückmeldung: Kennzeichnung, Erfassung und getrennte Auswertung](https://github.com/chrismey-71/cool-grades/issues/4) (fasst die früheren Issues #4, #5, #6 und #7 zusammen)
 
 Ziel ist, Lernfortschritte und Rückmeldungen zu dokumentieren, ohne dass daraus automatisch eine Bewertung oder ein Notenvorschlag entsteht.
@@ -47,6 +55,8 @@ Mögliche Inhalte:
 - Übersicht über wiederkehrende nächste Schritte
 - Reflexionsnotizen der Lehrkraft
 
+Bereits vorbereitet: Lernziele als eigene Datensätze und Lernstand-Stufen mit fester Reihenfolge (`learning_feedback_level_rank()` in `lib/learning_feedback.php`).
+
 ### 3. Beteiligung der Schüler:innen: Selbst- und Peer-Feedback
 
 GitHub-Issue: [#8 Beteiligung der Schüler:innen: Zugang, Selbst- und Peer-Feedback (Konzept)](https://github.com/chrismey-71/cool-grades/issues/8) (fasst die früheren Issues #8 und #9 zusammen)
@@ -65,6 +75,8 @@ Anwendungsfälle danach:
 - **Peer-Feedback:** strukturierte Rückmeldungen zu Präsentationen, Gruppenarbeiten oder Projekten anhand vorgegebener Kriterien, mit Freigabe durch die Lehrkraft.
 
 Weder Selbst- noch Peer-Feedback fließen ohne Entscheidung der Lehrkraft in Notenvorschläge ein.
+
+Bereits vorbereitet, aber ohne Funktion: `learning_feedback.author_role` (bisher immer „teacher“) und `learning_feedback.visible_to_student` (bisher immer 0). Selbsteinschätzungen können so später an dieselben Lernziele und dieselbe Lernstand-Skala anknüpfen.
 
 ## Nicht-Ziele
 

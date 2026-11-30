@@ -1575,6 +1575,78 @@ function _ensure_schema(PDO $pdo): void {
     app_log('error','_ensure_schema: could not add competence_tags.archived',['message'=>$e->getMessage()]);
   }
 
+  try{
+    // Formative Lernrückmeldung (#4, migrations/2026-11-28_formative_feedback.sql):
+    // Kennzeichnung der Bewertungsrelevanz je Mitarbeitseintrag. Bestehende
+    // Einträge erhalten über den DEFAULT 'graded' (bewertungsrelevant), damit
+    // sich bereits berechnete Notenvorschläge durch das Update nicht ändern.
+    $st=$pdo->query("SHOW COLUMNS FROM participation_events LIKE 'assessment_relevance'");
+    if(!$st->fetch()){
+      $pdo->exec("ALTER TABLE participation_events ADD COLUMN assessment_relevance VARCHAR(16) NOT NULL DEFAULT 'graded' AFTER pedagogical_mode");
+    }
+  }catch(Exception $e){
+    app_log('error','_ensure_schema: could not add participation_events.assessment_relevance',['message'=>$e->getMessage()]);
+  }
+
+  try{
+    $pdo->exec("CREATE TABLE IF NOT EXISTS learning_goals (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      teacher_id INT NOT NULL,
+      class_id INT NOT NULL,
+      subject_id INT NOT NULL,
+      title VARCHAR(190) NOT NULL,
+      success_criterion TEXT NULL,
+      archived TINYINT(1) NOT NULL DEFAULT 0,
+      created_at DATETIME NOT NULL,
+      updated_at DATETIME NOT NULL,
+      last_used_at DATETIME NULL,
+      UNIQUE KEY uniq_learning_goal (teacher_id, class_id, subject_id, title),
+      FOREIGN KEY (teacher_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
+      FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE,
+      INDEX idx_learning_goals_recent (teacher_id, class_id, subject_id, archived, last_used_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
+  }catch(Exception $e){
+    app_log('error','_ensure_schema: could not create learning_goals',['message'=>$e->getMessage()]);
+  }
+
+  try{
+    // author_role und visible_to_student sind für #8 (Selbst-/Peer-Feedback)
+    // vorbereitet, haben aber noch keine Funktion: es gibt keinen Zugang für
+    // Schüler:innen, daher immer 'teacher' bzw. 0.
+    $pdo->exec("CREATE TABLE IF NOT EXISTS learning_feedback (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      teacher_id INT NOT NULL,
+      student_id INT NOT NULL,
+      class_id INT NOT NULL,
+      subject_id INT NOT NULL,
+      lesson_id INT NULL,
+      feedback_date DATE NOT NULL,
+      learning_goal_id INT NULL,
+      learning_goal_label VARCHAR(190) NOT NULL,
+      success_criterion TEXT NULL,
+      level VARCHAR(16) NULL,
+      observed_text TEXT NULL,
+      next_step TEXT NULL,
+      comment TEXT NULL,
+      author_role VARCHAR(16) NOT NULL DEFAULT 'teacher',
+      visible_to_student TINYINT(1) NOT NULL DEFAULT 0,
+      created_at DATETIME NOT NULL,
+      updated_at DATETIME NOT NULL,
+      FOREIGN KEY (teacher_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
+      FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
+      FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE,
+      FOREIGN KEY (lesson_id) REFERENCES lesson_sessions(id) ON DELETE SET NULL,
+      FOREIGN KEY (learning_goal_id) REFERENCES learning_goals(id) ON DELETE SET NULL,
+      INDEX idx_learning_feedback_lookup (class_id, subject_id, feedback_date),
+      INDEX idx_learning_feedback_student (student_id, feedback_date),
+      INDEX idx_learning_feedback_goal (learning_goal_id, feedback_date)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
+  }catch(Exception $e){
+    app_log('error','_ensure_schema: could not create learning_feedback',['message'=>$e->getMessage()]);
+  }
+
 }
 
 function db(): PDO {

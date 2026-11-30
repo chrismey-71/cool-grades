@@ -6,6 +6,7 @@ require_once __DIR__.'/lib/report_evaluation.php';
 require_once __DIR__.'/lib/final_assessments.php';
 require_once __DIR__.'/lib/school_years.php';
 require_once __DIR__.'/lib/schools.php';
+require_once __DIR__.'/lib/learning_feedback.php';
 $u=require_role('teacher');
 $pdo=db();
 $selectedSchoolId=teacher_school_context_id($pdo,(int)$u['id']);
@@ -163,6 +164,8 @@ else render_header('Berichte & Auswertungen',$u);
     Dieser Bereich bündelt ausschließlich die drei dokumentierten Erfassungsbereiche:
     Mitarbeit, besondere mündliche Leistungsfeststellungen und besondere schriftliche Leistungsfeststellungen.
     Gespeicherte Abschlussbeurteilungen werden ergänzend angezeigt, aber hier nicht festgelegt.
+    Mitarbeitseinträge, die als Lernrückmeldung oder private Notiz gekennzeichnet sind, zählen hier nicht mit;
+    Lernrückmeldungen stehen in einem eigenen Abschnitt am Ende.
   </div>
 </div>
 <?php if($classPeriodMismatch): ?>
@@ -628,6 +631,7 @@ else render_header('Berichte & Auswertungen',$u);
 <h2>Mitarbeit – Dokumentation</h2>
 <div class="muted">
   Diese Liste dient als nachvollziehbare Dokumentation von Beobachtungen. Sie legt keine Note fest.
+  Sie enthält nur bewertungsrelevante Einträge; Lernrückmeldungen stehen im Abschnitt „Formative Lernrückmeldungen“.
   Für ein schüler:innenfreundliches Blatt bitte oben eine/n Schüler:in wählen und dann „Druckansicht öffnen“.
 </div>
 
@@ -639,7 +643,8 @@ else render_header('Berichte & Auswertungen',$u);
 </div>
 
 <?php
-  $where="pe.class_id=? AND pe.subject_id=?";
+  // Beurteilungsgrundlage: nur bewertungsrelevante Einträge (Issue #4).
+  $where="pe.class_id=? AND pe.subject_id=? AND pe.assessment_relevance='graded'";
   $params=[$class_id,$subject_id];
 
   if($student_id){ $where.=" AND pe.student_id=?"; $params[]=$student_id; }
@@ -1131,6 +1136,82 @@ else render_header('Berichte & Auswertungen',$u);
   </details>
 <?php endif; ?>
 
+<?php endif; ?>
+
+<?php
+  // Formative Lernrückmeldungen (Issue #4, Schritt 3): bewusst getrennt von
+  // der Beurteilungsgrundlage oben. Private Notizen erscheinen nur in der
+  // Webansicht und nur für die Lehrkraft, die sie angelegt hat.
+  $formativeRows = learning_feedback_report_rows($pdo, $class_id, $subject_id, (string)$date_from, (string)$date_to, $student_id);
+  $privateRows = $is_print ? [] : participation_private_note_rows($pdo, (int)$u['id'], $class_id, $subject_id, (string)$date_from, (string)$date_to, $student_id);
+  $lfLevelLabels = learning_feedback_level_choices();
+?>
+<div style="height:18px"></div>
+<div class="report-focus-block report-formative report-print-section" id="formative-feedback">
+  <h2 style="margin-top:0">Formative Lernrückmeldungen</h2>
+  <div class="muted">
+    Lernrückmeldungen begleiten das Lernen. Sie legen <b>keine Note</b> fest und fließen nicht in den MA-Vorschlag ein.
+    <?php if(!$is_print): ?>
+      <a href="<?php echo h((cfg()['base_path'] ?? '').'/teacher/learning_feedback.php?'.http_build_query(['class_id'=>$class_id,'subject_id'=>$subject_id])); ?>">Lernrückmeldung erfassen</a>
+    <?php endif; ?>
+  </div>
+  <?php if(!$formativeRows): ?>
+    <div class="muted" style="margin-top:10px">Im gewählten Zeitraum<?php echo $student_id ? ' für diese Person' : ''; ?> sind keine Lernrückmeldungen erfasst.</div>
+  <?php else: ?>
+    <table class="table<?php echo $is_print ? ' report-print-short' : ''; ?>" style="margin-top:10px">
+      <thead><tr>
+        <th>Datum</th>
+        <?php if(!$student_id): ?><th>Schüler:in</th><?php endif; ?>
+        <th>Lernziel / Beobachtung</th>
+        <th>Lernstand</th>
+        <th>Nächster Lernschritt</th>
+      </tr></thead>
+      <tbody>
+      <?php foreach($formativeRows as $fr): ?>
+        <tr>
+          <td data-label="Datum"><?php echo h(date('d.m.Y', strtotime($fr['date']))); ?></td>
+          <?php if(!$student_id): ?><td data-label="Schüler:in"><?php echo h($fr['student_name']); ?></td><?php endif; ?>
+          <td data-label="Lernziel / Beobachtung">
+            <?php if($fr['source']==='participation'): ?>
+              <strong><?php echo h($fr['reason_label']); ?></strong>
+              <?php if($fr['observed'] !== ''): ?><div class="muted" style="font-size:12px"><?php echo h($fr['observed']); ?></div><?php endif; ?>
+              <div class="lf-report-source">aus der Mitarbeitserfassung, als Lernrückmeldung gekennzeichnet</div>
+            <?php else: ?>
+              <strong><?php echo h($fr['goal']); ?></strong>
+              <?php if($fr['criterion'] !== ''): ?><div class="muted" style="font-size:12px">Erfolgskriterium: <?php echo h($fr['criterion']); ?></div><?php endif; ?>
+              <?php if($fr['observed'] !== ''): ?><div style="font-size:12.5px;margin-top:2px"><?php echo h($fr['observed']); ?></div><?php endif; ?>
+              <?php if($fr['comment'] !== ''): ?><div class="muted" style="font-size:12px;margin-top:2px"><?php echo h($fr['comment']); ?></div><?php endif; ?>
+            <?php endif; ?>
+          </td>
+          <td data-label="Lernstand"><?php echo $fr['level'] !== '' ? '<span class="lf-report-level">'.h($lfLevelLabels[$fr['level']]).'</span>' : '<span class="muted">–</span>'; ?></td>
+          <td data-label="Nächster Lernschritt"><?php echo $fr['next'] !== '' ? h($fr['next']) : '<span class="muted">–</span>'; ?></td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
+  <?php endif; ?>
+</div>
+
+<?php if(!$is_print && $privateRows): ?>
+  <details class="accordion report-private" style="margin-top:12px">
+    <summary><span class="acc-title">Private Notizen (<?php echo count($privateRows); ?>) – nur für dich sichtbar</span></summary>
+    <div class="acc-body">
+      <div class="muted" style="margin-bottom:8px">Als „private Notiz“ gekennzeichnete Mitarbeitseinträge. Sie zählen nicht für die Note und erscheinen nie in Druckansicht oder PDF.</div>
+      <table class="table">
+        <thead><tr><th>Datum</th><?php if(!$student_id): ?><th>Schüler:in</th><?php endif; ?><th>Notiz</th><th></th></tr></thead>
+        <tbody>
+        <?php foreach($privateRows as $pr): ?>
+          <tr>
+            <td data-label="Datum"><?php echo h(date('d.m.Y', strtotime($pr['date']))); ?></td>
+            <?php if(!$student_id): ?><td data-label="Schüler:in"><?php echo h($pr['student_name']); ?></td><?php endif; ?>
+            <td data-label="Notiz"><strong><?php echo h($pr['reason_label']); ?></strong><?php if($pr['text'] !== ''): ?><div class="muted" style="font-size:12px"><?php echo h($pr['text']); ?></div><?php endif; ?></td>
+            <td><a class="btn small secondary" href="<?php echo h((cfg()['base_path'] ?? '').'/teacher/participation_edit.php?id='.(int)$pr['id']); ?>">Bearbeiten</a></td>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table>
+    </div>
+  </details>
 <?php endif; ?>
 
 <?php else: ?><div style="height:12px" class="muted">Bitte Klasse und Fach wählen.</div><?php endif; ?>

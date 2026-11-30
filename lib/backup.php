@@ -121,6 +121,16 @@ function backup_teacher_export(PDO $pdo, array $teacher): array {
   $participationOptions = $eventIds ? backup_rows($pdo, "SELECT * FROM participation_event_options WHERE event_id IN $eventIn ORDER BY event_id,option_id", $params) : [];
 
   $params = [];
+  // Formative Lernrückmeldungen und Lernziele (Issue #4)
+  $params = [$teacherId];
+  $classIn = backup_in_clause($classIds, $params);
+  $subjectIn = backup_in_clause($subjectIds, $params);
+  $learningGoals = ($classIds && $subjectIds) ? backup_rows($pdo, "SELECT * FROM learning_goals WHERE teacher_id=? AND class_id IN $classIn AND subject_id IN $subjectIn ORDER BY class_id,subject_id,id", $params) : [];
+  $params = [$teacherId];
+  $classIn = backup_in_clause($classIds, $params);
+  $subjectIn = backup_in_clause($subjectIds, $params);
+  $learningFeedback = ($classIds && $subjectIds) ? backup_rows($pdo, "SELECT * FROM learning_feedback WHERE teacher_id=? AND class_id IN $classIn AND subject_id IN $subjectIn ORDER BY feedback_date,id", $params) : [];
+
   $eventIn = backup_in_clause($eventIds, $params);
   $participationCriteria = $eventIds ? backup_rows($pdo, "SELECT * FROM participation_event_criteria WHERE event_id IN $eventIn ORDER BY event_id,criteria_id", $params) : [];
 
@@ -236,6 +246,8 @@ function backup_teacher_export(PDO $pdo, array $teacher): array {
       'criteria' => $criteria,
       'exams' => $exams,
       'exam_grades' => $examGrades,
+      'learning_goals' => $learningGoals,
+      'learning_feedback' => $learningFeedback,
       'oral_assessments' => $orals,
       'teacher_student_groups' => $groups,
       'teacher_student_group_members' => $groupMembers,
@@ -288,6 +300,10 @@ function backup_school_export(PDO $pdo, int $schoolId): array {
   $params=[]; $eventIn=backup_in_clause($eventIds,$params);
   $participationCriteria=$eventIds ? backup_rows($pdo,"SELECT * FROM participation_event_criteria WHERE event_id IN $eventIn ORDER BY event_id,criteria_id",$params) : [];
   $usedOptionIds=[];
+  $params=[]; $classIn=backup_in_clause($classIds,$params);
+  $learningGoals=$classIds ? backup_rows($pdo,"SELECT * FROM learning_goals WHERE class_id IN $classIn ORDER BY class_id,subject_id,id",$params) : [];
+  $params=[]; $classIn=backup_in_clause($classIds,$params);
+  $learningFeedback=$classIds ? backup_rows($pdo,"SELECT * FROM learning_feedback WHERE class_id IN $classIn ORDER BY feedback_date,id",$params) : [];
   foreach($participation as $row){
     foreach(['reason_option_id','impact_option_id','social_form_option_id','phase_option_id','homework_option_id'] as $field){
       $optionId=(int)($row[$field] ?? 0); if($optionId>0) $usedOptionIds[$optionId]=$optionId;
@@ -346,6 +362,7 @@ function backup_school_export(PDO $pdo, int $schoolId): array {
       'assessment_weight_settings'=>$weights,'final_assessments'=>$finals,'final_assessment_history'=>$finalHistory,'events'=>$events,
     ],
   ];
+      'learning_goals'=>$learningGoals,'learning_feedback'=>$learningFeedback,
 }
 
 function backup_zip_bytes(array $files, string $password = ''): string {

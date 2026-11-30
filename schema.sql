@@ -239,6 +239,8 @@ CREATE TABLE IF NOT EXISTS participation_events (
   reason_text TEXT NULL, -- "Kurze Beobachtung / Anlass"; may hold several sentences, see migrations/2026-10-16_long_topic_and_observation_text.sql
   note TEXT NULL, -- deprecated: retired in favour of reason_text alone ("Kurze Beobachtung / Anlass"); see migrations/2026-09-06_participation_note_merge.sql. Kept only so historical rows are never lost; entry masks no longer write to it.
   pedagogical_mode VARCHAR(16) NULL,
+  -- 'graded' (bewertungsrelevant) | 'formative' (nur Lernrückmeldung) | 'private' (private Notiz). Nur 'graded' fließt in Notenvorschläge ein, siehe migrations/2026-11-28_formative_feedback.sql
+  assessment_relevance VARCHAR(16) NOT NULL DEFAULT 'graded',
   created_at DATETIME NOT NULL,
 
   FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
@@ -549,6 +551,56 @@ CREATE TABLE IF NOT EXISTS competence_observation_tags (
   PRIMARY KEY (observation_id, tag_id),
   FOREIGN KEY (observation_id) REFERENCES competence_observations(id) ON DELETE CASCADE,
   FOREIGN KEY (tag_id) REFERENCES competence_tags(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Formative Lernrückmeldung (#4): Lernziele und strukturierte Lernrückmeldungen,
+-- siehe migrations/2026-11-28_formative_feedback.sql für die Erläuterung der Felder.
+CREATE TABLE IF NOT EXISTS learning_goals (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  teacher_id INT NOT NULL,
+  class_id INT NOT NULL,
+  subject_id INT NOT NULL,
+  title VARCHAR(190) NOT NULL,
+  success_criterion TEXT NULL,
+  archived TINYINT(1) NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL,
+  last_used_at DATETIME NULL,
+  UNIQUE KEY uniq_learning_goal (teacher_id, class_id, subject_id, title),
+  FOREIGN KEY (teacher_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
+  FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE,
+  INDEX idx_learning_goals_recent (teacher_id, class_id, subject_id, archived, last_used_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS learning_feedback (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  teacher_id INT NOT NULL,
+  student_id INT NOT NULL,
+  class_id INT NOT NULL,
+  subject_id INT NOT NULL,
+  lesson_id INT NULL,
+  feedback_date DATE NOT NULL,
+  learning_goal_id INT NULL,
+  learning_goal_label VARCHAR(190) NOT NULL,
+  success_criterion TEXT NULL,
+  level VARCHAR(16) NULL,
+  observed_text TEXT NULL,
+  next_step TEXT NULL,
+  comment TEXT NULL,
+  author_role VARCHAR(16) NOT NULL DEFAULT 'teacher',
+  visible_to_student TINYINT(1) NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL,
+  FOREIGN KEY (teacher_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
+  FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
+  FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE,
+  FOREIGN KEY (lesson_id) REFERENCES lesson_sessions(id) ON DELETE SET NULL,
+  FOREIGN KEY (learning_goal_id) REFERENCES learning_goals(id) ON DELETE SET NULL,
+  INDEX idx_learning_feedback_lookup (class_id, subject_id, feedback_date),
+  INDEX idx_learning_feedback_student (student_id, feedback_date),
+  INDEX idx_learning_feedback_goal (learning_goal_id, feedback_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 INSERT IGNORE INTO competence_tags (category,label,sort,active) VALUES

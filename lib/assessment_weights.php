@@ -269,7 +269,8 @@ function assessment_weight_settings_activity(PDO $pdo, int $teacherId, int $clas
 
   try{
     $st = $pdo->prepare("SELECT COUNT(*) FROM participation_events
-                         WHERE teacher_id=? AND class_id=? AND subject_id=? AND event_date BETWEEN ? AND ?");
+                         WHERE teacher_id=? AND class_id=? AND subject_id=? AND event_date BETWEEN ? AND ?
+                           AND assessment_relevance='graded'");
     $st->execute([$teacherId,$classId,$subjectId,$from,$to]);
     $stats['participation_count'] = (int)$st->fetchColumn();
   }catch(Throwable $e){}

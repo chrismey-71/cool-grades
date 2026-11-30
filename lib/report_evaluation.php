@@ -619,7 +619,11 @@ function report_build_student_summaries(PDO $pdo, int $classId, int $subjectId, 
     return [];
   }
 
-  $where = "pe.class_id=? AND pe.subject_id=?";
+  // Nur bewertungsrelevante Mitarbeitseinträge fließen in Zählung, Tendenz
+  // und MA-Vorschlag ein. "Nur Lernrückmeldung" und "private Notiz" bleiben
+  // außen vor (Issue #4, lib/learning_feedback.php). Bestehende Einträge
+  // sind per DEFAULT 'graded' und zählen daher unverändert.
+  $where = "pe.class_id=? AND pe.subject_id=? AND pe.assessment_relevance='graded'";
   $params = [$classId, $subjectId];
   if($dateFrom !== ''){ $where .= " AND pe.event_date >= ?"; $params[] = $dateFrom; }
   if($dateTo !== ''){ $where .= " AND pe.event_date <= ?"; $params[] = $dateTo; }

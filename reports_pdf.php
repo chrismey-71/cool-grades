@@ -5,6 +5,7 @@ require_once __DIR__.'/lib/settings.php';
 require_once __DIR__.'/lib/simple_pdf.php';
 require_once __DIR__.'/lib/report_evaluation.php';
 require_once __DIR__.'/lib/final_assessments.php';
+require_once __DIR__.'/lib/learning_feedback.php';
 
 $u = require_role('teacher');
 $pdo = db();
@@ -101,7 +102,7 @@ $pdf->boxedSection(
 $pdf->boxedSection(
   'Methodik des MA-Vorschlags',
   [
-    'Grundlage sind ausschließlich die dokumentierten Mitarbeitseinträge im gewählten Zeitraum.',
+    'Grundlage sind ausschließlich die dokumentierten, bewertungsrelevanten Mitarbeitseinträge im gewählten Zeitraum. Als Lernrückmeldung oder private Notiz gekennzeichnete Einträge zählen nicht.',
     'Ab 3 dokumentierten Tagen oder 3 verwertbaren Einträgen ist eine erste Einschätzung möglich; ab 6 dokumentierten Tagen gilt die Datenbasis in der Regel als gut.',
     'Bei positiver Tendenz ergibt sich eher 1 oder 2, bei gemischter Datenlage eher 3, bei kritischer Tendenz eher 4 oder 5.',
     'Besondere mündliche und schriftliche Leistungsfeststellungen werden daneben getrennt ausgewiesen und nicht in den MA-Vorschlag eingerechnet.',
@@ -232,6 +233,52 @@ if($student_id && $selectedSummary){
       [207,214,223]
     );
   }
+}
+
+// Formative Lernrückmeldungen (Issue #4): eigener Abschnitt, getrennt von der
+// Beurteilungsgrundlage. Private Notizen sind nie Teil des PDF.
+$formativeRows = learning_feedback_report_rows($pdo, $class_id, $subject_id, $date_from, $date_to, $student_id, 400);
+$pdf->heading('Formative Lernrückmeldungen', 14);
+$pdf->paragraph(
+  'Lernrückmeldungen begleiten das Lernen. Sie legen keine Note fest und fließen nicht in den MA-Vorschlag ein.',
+  10,
+  'regular',
+  [43,106,135],
+  6
+);
+if(!$formativeRows){
+  $pdf->paragraph('Im gewählten Zeitraum sind keine Lernrückmeldungen erfasst.', 10, 'regular', [71,84,103], 8);
+} else {
+  $lfLevels = learning_feedback_level_choices();
+  $lfRows = [];
+  foreach($formativeRows as $fr){
+    if($fr['source'] === 'participation'){
+      $goalCell = 'Mitarbeitsbeobachtung: '.$fr['reason_label'].($fr['observed'] !== '' ? ' – '.$fr['observed'] : '');
+    } else {
+      $goalCell = $fr['goal'];
+      if($fr['criterion'] !== '') $goalCell .= ' · Erfolgskriterium: '.$fr['criterion'];
+      if($fr['observed'] !== '') $goalCell .= ' · '.$fr['observed'];
+      if($fr['comment'] !== '') $goalCell .= ' · '.$fr['comment'];
+    }
+    $row = [date('d.m.Y', strtotime($fr['date']))];
+    if(!$student_id) $row[] = $fr['student_name'];
+    $row[] = $goalCell;
+    $row[] = $fr['level'] !== '' ? $lfLevels[$fr['level']] : '–';
+    $row[] = $fr['next'] !== '' ? $fr['next'] : '–';
+    $lfRows[] = $row;
+  }
+  $lfHeaders = $student_id
+    ? ['Datum','Lernziel / Beobachtung','Lernstand','Nächster Lernschritt']
+    : ['Datum','Schüler:in','Lernziel / Beobachtung','Lernstand','Nächster Lernschritt'];
+  $lfWidths = $student_id ? [70,380,100,203] : [60,110,300,90,193];
+  $pdf->table($lfHeaders, $lfRows, $lfWidths, [
+    'header_size' => 8,
+    'body_size' => 7,
+    'line_height' => 9,
+    'padding' => 3.5,
+    'header_height' => 20,
+    'repeat_header' => true,
+  ]);
 }
 
 $safeTarget = $student_id && $selectedSummary
