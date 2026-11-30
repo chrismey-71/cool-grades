@@ -136,7 +136,7 @@ render_header('Kriterien-Profil',$u);
 </div></div></div>
 
 <?php if($profileRows): ?>
-<div class="grid"><div class="col-12"><div class="card">
+<div class="grid"><div class="col-12"><div class="card" id="cpProfileCard" style="scroll-margin-top:16px">
   <h2>Profil: <span id="cpProfileName"></span></h2>
   <div class="muted">Verteilung aller im Zeitraum erfassten Kriterien, absteigend sortiert – Gesprächsgrundlage für ein Feedbackgespräch.</div>
 
@@ -196,9 +196,23 @@ render_header('Kriterien-Profil',$u);
     el.addEventListener('click', function(ev){
       ev.preventDefault();
       var sid = parseInt(el.getAttribute('data-student-id'),10);
-      if(Number.isInteger(sid) && sid > 0) renderProfile(sid);
+      if(Number.isInteger(sid) && sid > 0){
+        renderProfile(sid);
+        // Klick in der Tabelle ("Profil ansehen" oder Zeile): Das Profil steht
+        // unterhalb der Tabelle und waere sonst ausserhalb des sichtbaren
+        // Bereichs - deshalb direkt dorthin springen. Die Auswahl-Chips
+        // liegen schon im Profilbereich, dort wird nicht gescrollt.
+        if(!el.classList.contains('cp-student-pick')) scrollToProfile();
+      }
     });
   });
+
+  function scrollToProfile(){
+    var card = document.getElementById('cpProfileCard');
+    if(!card) return;
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    card.scrollIntoView({behavior: reduce ? 'auto' : 'smooth', block: 'start'});
+  }
 
   renderProfile(currentId);
 })();
