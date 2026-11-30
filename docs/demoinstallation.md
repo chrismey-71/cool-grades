@@ -15,15 +15,25 @@ Die Demoinstallation ist ausschließlich für Vorführungen, Tests und öffentli
 Die Demo legt automatisch an:
 
 - Schule: `Demoschule HLW`
-- Klasse: `2HLW`
-- Fächer: `BW` und `APM`
+- Klassen: `2HLW` (21 Schüler:innen) und `3HLW` (24 Schüler:innen), jeweils mit eigenen Schüler:innen
+- Fächer: `BW` (Betriebswirtschaft), `RWCO` (Rechnungswesen und Controlling), `APM` (Angewandtes Projektmanagement)
+- Lehrfächerverteilung: 2HLW mit BW, RWCO und APM; 3HLW mit BW und RWCO
 - Admin: `demoadmin`
 - Lehrkraft: `demolehrer`
 - Passwort: `DemoZugang47!`
 
-Für `demolehrer` werden praxisnahe Konto-Voreinstellungen gesetzt: normale Mitarbeitserfassung, Dashboard-Schnellzugriffe als Buttons, Quick-Pick mit 7 Vorschlägen, kompakte Eingabefenster, kontrastreiche Hervorhebungen, helles Theme und eingeblendete Gesetzeshinweise.
+Für die Demo-Konten werden folgende Konto-Voreinstellungen gesetzt: Vereinfachte Eingabe aus, Schnellerfassung als Stundenplan, Quick-Pick mit 7 Vorschlägen, rückwirkende Erfassung 14 Tage, kompakte Eingabefenster, kontrastreiche Hervorhebungen, helles Theme, Hauptnavigation nur mit Symbolen, Sitzpläne mit dem Sitzplan-Editor und eingeblendete Gesetzeshinweise.
 
-Die Daten enthalten Mitarbeitseinträge, besondere mündliche Leistungsfeststellungen, besondere schriftliche Leistungsfeststellungen, final gespeicherte Schulnachrichten für das 1. Semester und Entwürfe für die Jahresbeurteilung. Die Jahresbeurteilung bleibt bewusst offen, damit der Abschluss am Ende des 2. Semesters getestet werden kann.
+Die Daten umfassen ein ganzes Schuljahr:
+
+- Stundenplan im WebUntis-Schema: wöchentliche Stunden mit Uhrzeit, UE (inkl. Doppelstunden), Raum und Stundenthema, ohne Ferien und schulfreie Tage (Niederösterreich, vereinfacht), dazu das UE-Raster der Demoschule und Beispiel-Zuordnungen von WebUntis-Kürzeln
+- Picklisten als Vorgabe der Administration (Anlass, Eindruck, Leistungsart, Sozialform, Unterrichtsphase, Hausübung-Status, Beobachtungsbereich) plus einige Erweiterungen der Demo-Lehrkraft (z. B. „Buchungsübung am Beleg“ nur in RWCO, „Projektarbeit im Team“ nur in APM, „COOL-Arbeitsauftrag (selbstständig)“ für alle Fächer)
+- Mitarbeitseinträge mit Anlass, Eindruck, Sozialform, Unterrichtsphase, Hausübung-Status (bei Hausübungskontrollen), Kriterien, Leistungsart und Beobachtungsbereich, mit unterschiedlichen Leistungsprofilen und Verläufen je Schüler:in
+- besondere schriftliche Leistungsfeststellungen (Schularbeiten, Tests, schriftliche Wiederholungen, Arbeitsaufträge) und besondere mündliche Leistungsfeststellungen (mündliche Prüfungen und mündliche Übungen)
+- Sitzpläne für jede Klasse und jedes Fach (Reihen, EDV-Raum, Lerninseln, U-Form, Schularbeits-Sitzordnung)
+- Schüler:innengruppen (Projektteams in APM, Förderkurs in RWCO) und Kompetenz-Beobachtungen
+
+Abschlussbeurteilungen (Schulnachricht und Jahresbeurteilung) werden bewusst nicht angelegt: Das Demoschuljahr ist noch offen, damit Lehrkräfte den Abschluss selbst aus den vorhandenen Daten ausprobieren können.
 
 ## Demo zurücksetzen
 

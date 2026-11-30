@@ -477,7 +477,7 @@ function install_render_done(array $result): void {
   if(($result['mode'] ?? '') === 'demo'){
     $demo = (array)($result['demo'] ?? []);
     echo '<div class="alert ok"><strong>Demoinstallation wurde angelegt.</strong></div>';
-    echo '<p><strong>Demo-Schule:</strong> '.install_h($demo['school'] ?? '').' · <strong>Klasse:</strong> '.install_h($demo['class'] ?? '').' · <strong>Schuljahr:</strong> '.install_h($demo['school_year'] ?? '').'</p>';
+    echo '<p><strong>Demo-Schule:</strong> '.install_h($demo['school'] ?? '').' · <strong>Klassen:</strong> '.install_h($demo['class'] ?? '').' · <strong>Schuljahr:</strong> '.install_h($demo['school_year'] ?? '').'</p>';
     echo '<p><strong>Demo-Admin:</strong> <code>'.install_h($demo['admin_username'] ?? '').'</code> / <code>'.install_h($demo['password'] ?? '').'</code></p>';
     echo '<p><strong>Demo-Lehrer:in:</strong> <code>'.install_h($demo['teacher_username'] ?? '').'</code> / <code>'.install_h($demo['password'] ?? '').'</code></p>';
   } else {
