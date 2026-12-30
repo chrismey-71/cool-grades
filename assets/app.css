@@ -2804,3 +2804,145 @@ html[data-theme="dark"][data-entry-contrast="high"] .db-main,
 html[data-theme="dark"][data-entry-contrast="high"] .db-tile,
 html[data-theme="dark"][data-entry-contrast="high"] .db-assess-card{border-color:rgba(255,255,255,.34)}
 html[data-theme="dark"][data-entry-contrast="high"] .db-sub,html[data-theme="dark"][data-entry-contrast="high"] .db-tile-text>span,html[data-theme="dark"][data-entry-contrast="high"] .db-group-title{color:#d0d5dd}
+
+/* ==========================================================================
+   Erfassungsfenster: Auswahl sammeln, dann erfassen (alle drei Fenster)
+   - „Wer?“ nimmt die volle Breite ein, jeder Tipp nimmt eine Person dazu.
+   - Die Leiste unten („Für N erfassen“) öffnet das Eingabefenster.
+   - Smartphone: Fenster von unten (wie bisher). Desktop: Fenster von rechts
+     über den Sitzplan, deutlich breiter als die frühere Spalte daneben.
+   ========================================================================== */
+.pn-layout{display:block}
+.pn-entry{overflow:hidden}
+.pn-student-foot{padding-bottom:84px}
+.pn-sheet-close{display:flex;align-items:center;justify-content:center;width:40px;height:40px;flex:0 0 40px;padding:0;border:0;border-radius:50%;background:#f2f4f7;color:#475467;font-size:22px;line-height:1;box-shadow:none;cursor:pointer}
+.pn-sheet-close:hover{transform:none;filter:none;background:#e4e7ec}
+.pn-sheet-close:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.pn-sheet-backdrop{display:block;position:fixed;inset:0;z-index:60;background:rgba(16,24,40,.36)}
+.pn-sheet-backdrop[hidden]{display:none}
+html.pn-noscroll,html.pn-noscroll body{overflow:hidden}
+
+/* Auswahl-Leiste */
+.pn-mobilebar{
+  display:flex;position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:40;
+  width:min(620px,calc(100vw - 20px));align-items:center;gap:10px;padding:8px 8px 8px 16px;border-radius:16px;
+  background:#fff;border:1px solid var(--border);box-shadow:0 14px 36px rgba(16,24,40,.2);box-sizing:border-box;
+}
+.pn-mobilebar[hidden]{display:none}
+.pn-mobilebar-text{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.25;font-size:14px}
+.pn-mobilebar-text b{font-weight:800}
+.pn-mobilebar-names{font-size:12.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pn-mobilebar-clear{flex:0 0 40px;width:40px;height:40px;padding:0;border:0;border-radius:50%;background:transparent;color:#667085;font-size:22px;line-height:1;cursor:pointer;box-shadow:none}
+.pn-mobilebar-clear:hover{background:#f2f4f7;transform:none;filter:none}
+.pn-mobilebar-go{min-height:46px;padding:0 20px;font-weight:800;border-radius:12px;white-space:nowrap}
+
+/* Kopf des Eingabefensters */
+.pn-entry-head{align-items:center}
+.pn-entry-head .pn-kicker{letter-spacing:.05em}
+
+/* Desktop: Fenster von rechts */
+@media (min-width:900px){
+  .pn-entry{
+    position:fixed;top:0;right:0;bottom:0;left:auto;z-index:61;width:min(780px,calc(100vw - 140px));max-height:none;
+    border:0;border-radius:20px 0 0 20px;box-shadow:-18px 0 50px rgba(16,24,40,.24);
+    transform:translateX(104%);visibility:hidden;transition:transform .26s cubic-bezier(.2,.8,.2,1),visibility 0s linear .26s;
+  }
+  .pn-entry.is-open{transform:none;visibility:visible;transition:transform .26s cubic-bezier(.2,.8,.2,1)}
+  .pn-entry-head{padding:18px 24px 14px}
+  .pn-selected{font-size:18px}
+  .pn-entry-body{padding:18px 24px 8px;gap:16px}
+  .pn-savebar{padding:14px 24px 18px}
+  .pn-error{margin:0 24px 10px}
+  .pn-impact{min-height:66px}
+  .pn-impact-text{font-size:12.5px}
+  .pn-impact-sym{font-size:21px}
+  .pn-groups{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+  .pn-students{padding:16px 18px}
+}
+@media (prefers-reduced-motion:reduce){
+  .pn-entry,.pn-entry.is-open{transition:none}
+}
+
+/* Feld „Stunde“: zwischen Vorlage und Eindruck */
+.pn-lesson{display:flex;flex-direction:column;gap:10px;padding:10px 12px;border:1px solid #e4e7ec;border-radius:12px;background:#f9fafb}
+.pn-lesson-head{display:flex;align-items:center;gap:10px}
+.pn-lesson-icon{flex:0 0 34px;width:34px;height:34px;border-radius:10px;background:#fff;border:1px solid #e4e7ec;display:grid;place-items:center;color:var(--blue)}
+.pn-lesson-icon svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.pn-lesson-when{display:flex;flex-direction:column;min-width:0;flex:1;line-height:1.3}
+.pn-lesson-when b{font-size:14.5px;font-weight:800}
+.pn-lesson-when span{font-size:12px;color:var(--muted)}
+.pn-lesson-delete{flex:0 0 auto;background:none;border:0;padding:4px 6px;font:inherit;font-size:12.5px;font-weight:700;color:#b42318;cursor:pointer;box-shadow:none;border-radius:8px}
+.pn-lesson-delete:hover{background:#fef3f2;transform:none;filter:none}
+.pn-lesson-label{display:block;font-size:12.5px;font-weight:800;margin:0 0 4px;color:var(--text)}
+.pn-lesson-topic-row{display:flex;gap:8px;align-items:flex-start}
+.pn-lesson-topic-input{flex:1;min-width:0;min-height:42px;resize:none;line-height:1.4}
+.pn-lesson-topic-save{flex:0 0 auto;min-height:42px}
+.pn-lesson-topic-save[hidden]{display:none}
+.pn-lesson-topic-state:empty{display:none}
+.pn-lesson-topic-state{margin-top:4px}
+.pn-lesson-grid{display:grid;grid-template-columns:minmax(150px,190px) minmax(0,1fr);gap:8px 10px;align-items:start}
+.pn-lesson-new{margin-top:-2px}
+@media (max-width:560px){ .pn-lesson-grid{grid-template-columns:1fr} }
+
+/* Details: optional, direkt unter „Anlass“ */
+.pn-details-optional{border-style:dashed;border-color:#d0d5dd;background:#fcfcfd}
+.pn-details-optional[open]{border-style:solid;background:#f9fafb}
+.pn-details-title{display:flex;align-items:center;gap:8px}
+.pn-badge-optional{font-size:11px;font-weight:700;letter-spacing:.02em;padding:2px 8px;border-radius:999px;background:#eef2f6;color:#475467}
+
+/* Beobachtungsbereich: Auswahl wie bei „Anlass“ dunkel hinterlegt */
+.pn-groups .axis-btn{border-radius:12px;border-color:#d0d5dd;font-weight:600;font-size:13.5px}
+.pn-groups .axis-btn-input:checked + .axis-btn{background:var(--blue);border-color:var(--blue);color:#fff;box-shadow:none}
+html[data-entry-contrast="high"] .pn-page .pn-entry-body .axis-btn-input:checked + .axis-btn{background:var(--blue);border-color:var(--blue);color:#fff}
+html[data-entry-contrast="high"] .pn-page .pn-lesson[data-tone]{background:var(--tone-bg);border:1px solid var(--tone-bd);border-left:4px solid var(--tone-ac)}
+html[data-entry-contrast="high"] .pn-page .pn-details-optional{border-style:solid}
+html[data-entry-contrast="high"] .pn-mobilebar{border:1px solid #98a2b3;border-top-width:2px}
+@media (max-width:899px){
+  .pn-mobilebar{left:10px;right:10px;width:auto;transform:none}
+}
+.pn-mobilebar-go{flex:0 0 auto;width:auto}
+html[data-entry-contrast="high"] .pn-page .relevance-input:checked + .relevance-opt{color:#fff}
+.pn-subdetails > summary{cursor:pointer;font-size:13px;font-weight:700;color:var(--blue);list-style:none;display:inline-flex;align-items:center;gap:6px;min-height:32px}
+.pn-subdetails > summary::-webkit-details-marker{display:none}
+.pn-subdetails > summary::after{content:'';width:6px;height:6px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-2px) rotate(45deg);transition:transform .15s}
+.pn-subdetails[open] > summary::after{transform:translateY(1px) rotate(-135deg)}
+.pn-subdetails[open]{display:flex;flex-direction:column;gap:8px}
+@media (max-width:899px){
+  html[data-entry-contrast="high"] .pn-page .pn-students{padding:12px 12px 12px 16px;border-radius:14px}
+  .pn-lesson-icon{display:none}
+}
+/* Freier Sitzplan in den Erfassungsfenstern: „ausgewählt“ kräftig in der
+   Schulfarbe, „schon erfasst“ zart grün wie in der Legende (seating.css
+   färbte „erfasst“ bisher orange, das widersprach dem Hinweis „Grün = …“). */
+.pn-page .cs-seat.cs-rated rect{fill:#e3f2e1;stroke:#7fb98a;stroke-width:1.8}
+.pn-page .cs-seat.cs-on rect{fill:color-mix(in srgb,var(--blue) 26%,#fff);stroke:var(--blue);stroke-width:3.2}
+html[data-theme="dark"] .pn-page .cs-seat.cs-rated rect{fill:rgba(71,142,79,.16);stroke:rgba(111,174,122,.6);stroke-width:1.5}
+html[data-theme="dark"] .pn-page .cs-seat.cs-on rect{fill:var(--blue);stroke:#cfe9d3;stroke-width:3}
+/* Listenansicht: schon Erfasste grün wie im Sitzplan, nicht ausgegraut
+   (wirkte deaktiviert, sie lassen sich aber weiterhin auswählen). */
+.pn-page .pn-student.student-already-rated{opacity:1;border-style:solid;background:#e3f2e1;border-color:#7fb98a}
+.pn-page .pn-student.student-already-rated .student-entry-count{color:#24672f}
+html[data-entry-contrast="high"] .pn-page .pn-student.student-already-rated{background:var(--pc-rated-bg);border-color:var(--pc-rated-bd)}
+html[data-theme="dark"] .pn-page .pn-student.student-already-rated{background:rgba(71,142,79,.18);border-color:rgba(111,174,122,.6)}
+html[data-theme="dark"] .pn-page .pn-student.student-already-rated .student-entry-count{color:#a6e3ae}
+.pn-page .pn-student:has(input:checked){border:2px solid var(--blue);background:color-mix(in srgb,var(--blue) 8%,#fff);box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 18%,transparent)}
+html[data-entry-contrast="high"] .pn-page .pn-student:has(input:checked){border:2px solid var(--blue);background:color-mix(in srgb,var(--blue) 10%,#fff)}
+html[data-theme="dark"] .pn-page .pn-student:has(input:checked){background:color-mix(in srgb,var(--blue) 30%,transparent);border-color:#9fd3a8}
+
+/* Feld „Stunde“: Knopf „Stunde löschen“ nicht über die volle Breite
+   (allgemeine Knopf-Regel), sonst wird die Stundenzeile zusammengedrückt. */
+.pn-lesson-head{flex-wrap:wrap}
+.pn-lesson-when{flex:1 1 220px}
+.pn-lesson .pn-lesson-delete{flex:0 0 auto;width:auto;min-width:0;margin-left:auto;align-self:center;white-space:nowrap}
+.pn-lesson .pn-lesson-when b{white-space:normal;word-break:normal;overflow-wrap:normal}
+
+/* Desktop: Eingabefenster mittig, schiebt sich von unten nach oben;
+   oben, links und rechts bleibt Abstand zum Sitzplan. */
+@media (min-width:900px){
+  .pn-entry{
+    top:28px;bottom:0;left:50%;right:auto;width:min(820px,calc(100vw - 64px));
+    border-radius:20px 20px 0 0;box-shadow:0 -10px 50px rgba(16,24,40,.28);
+    transform:translate(-50%,104%);
+  }
+  .pn-entry.is-open{transform:translate(-50%,0)}
+}

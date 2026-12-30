@@ -843,3 +843,15 @@ html[data-theme="dark"] .db-main-foot{background:rgba(255,255,255,.03)}
 html[data-theme="dark"] .db-week{background:rgba(255,255,255,.04)}
 html[data-theme="dark"] .db-week-btn:hover{background:rgba(255,255,255,.08)}
 html[data-theme="dark"] .db-tile,html[data-theme="dark"] .db-tile b{color:var(--text)}
+
+/* Erfassungsfenster: Feld „Stunde“, optionale Details, Auswahl-Leiste */
+html[data-theme="dark"] .pn-lesson,
+html[data-theme="dark"] .pn-details-optional,
+html[data-theme="dark"] .pn-details-optional[open]{background:rgba(255,255,255,.03);border-color:var(--border)}
+html[data-theme="dark"] .pn-lesson-icon{background:rgba(255,255,255,.05);border-color:var(--border)}
+html[data-theme="dark"] .pn-badge-optional{background:rgba(255,255,255,.08);color:var(--muted)}
+html[data-theme="dark"] .pn-lesson-delete{color:#fda29b}
+html[data-theme="dark"] .pn-lesson-delete:hover,html[data-theme="dark"] .pn-mobilebar-clear:hover{background:rgba(255,255,255,.06)}
+html[data-theme="dark"] .pn-groups .axis-btn{background:rgba(255,255,255,.04);border-color:var(--border);color:var(--text)}
+html[data-theme="dark"] .pn-groups .axis-btn-input:checked + .axis-btn{background:#2F6F3A;border-color:#2F6F3A;color:#fff}
+html[data-theme="dark"] .pn-mobilebar-clear{color:var(--muted)}

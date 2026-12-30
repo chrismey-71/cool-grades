@@ -126,9 +126,10 @@ JS;
 function entry_picker_head(bool $hasPlan): string {
   $html = '<div class="pn-section-head">';
   $html .= '<h2 class="pn-h2" id="pnStudentsTitle">Wer?</h2>';
-  $html .= '<span class="pn-section-hint" id="pnPickHint">Person antippen</span>';
+  // Mehrfachauswahl ist Standard: jeder Tipp nimmt eine Person dazu oder
+  // heraus; „Erfassen“ in der Leiste unten öffnet das Eingabefenster.
+  $html .= '<span class="pn-section-hint" id="pnPickHint">Personen antippen, dann „Erfassen“</span>';
   $html .= '<div class="pn-tools">';
-  $html .= '<button type="button" class="pn-tool pn-multi-toggle" id="pnMultiToggle" aria-pressed="false">Mehrere</button>';
   if($hasPlan){
     $html .= '<button type="button" class="pn-tool" id="studentViewListBtn" data-entry-view="list" aria-pressed="false">Liste</button>';
     $html .= '<button type="button" class="pn-tool" id="studentViewSeatBtn" data-entry-view="seat" aria-pressed="true">Sitzplan</button>';

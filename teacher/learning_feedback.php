@@ -359,7 +359,7 @@ render_header('Lernrückmeldung',$u);
     if(!byId[String(id)]) return;
     var before=Array.from(picked);
     var added=UI.pick(picked, id);
-    if(!UI.multi) editingId=0;
+    editingId=0;
     before.concat([String(id)]).forEach(renderSeat);
     onSelection();
     UI.changed(added);
@@ -513,7 +513,7 @@ render_header('Lernrückmeldung',$u);
   }
   $('pnEntry').addEventListener('submit', function(ev){
     ev.preventDefault();
-    if(validate(true).length){ if(!picked.size && UI.isMobile()){ UI.close(false); } return; }
+    if(validate(true).length){ if(!picked.size){ UI.close(); } return; }
     var data={ goal_title:$('lfGoalInput').value.trim(), success_criterion:$('lfCriterion').value, level:level,
       observed_text:$('lfObserved').value, next_step:$('lfNext').value, comment:$('lfComment').value, feedback_date:ctx.feedback_date };
     var msg;
@@ -529,7 +529,7 @@ render_header('Lernrückmeldung',$u);
     document.querySelectorAll('#studentListView .studentItem').forEach(function(el){ el.style.display=(!q || (el.getAttribute('data-name')||'').indexOf(q)!==-1)?'':'none'; });
   });
 
-  UI.init({ count: function(){ return picked.size; }, clear: function(){ lfClear(); }, onView: renderAll });
+  UI.init({ count: function(){ return picked.size; }, names: function(){ return Array.from(picked).map(function(i){ var s=byId[i]; return s ? String(s.name).split(',').reverse().join(' ').trim() : ''; }); }, clear: function(){ lfClear(); }, only: function(id){ var b=Array.from(picked); picked.clear(); picked.add(String(id)); editingId=0; b.concat([String(id)]).forEach(renderSeat); onSelection(); }, onView: renderAll });
   resetForm(); renderAll(); onSelection();
 })();
 </script>

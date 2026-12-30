@@ -268,7 +268,7 @@ render_header('Kompetenz-Beobachtung',$u);
     if(!ids.length){
       $('pnError').textContent='Noch offen: Person.'; $('pnError').hidden=false;
       document.querySelector('.pn-students').classList.add('has-error');
-      if(UI.isMobile()) UI.close(false);
+      UI.close();
       return;
     }
     var tags=selectedTags();
@@ -298,7 +298,7 @@ render_header('Kompetenz-Beobachtung',$u);
     document.querySelectorAll('#studentListView .studentItem').forEach(function(el){ el.style.display=(!q || (el.getAttribute('data-name')||'').indexOf(q)!==-1)?'':'none'; });
   });
 
-  UI.init({ count: function(){ return picked.size; }, clear: function(){ cqClear(); }, onView: renderAll, onMulti: function(){ if(picked.size>1) setTags([]); } });
+  UI.init({ count: function(){ return picked.size; }, names: function(){ return Array.from(picked).map(function(i){ var s=byId[i]; return s ? String(s.name).split(',').reverse().join(' ').trim() : ''; }); }, clear: function(){ cqClear(); }, only: function(id){ var b=Array.from(picked); picked.clear(); picked.add(String(id)); b.concat([String(id)]).forEach(renderSeat); onSelection(); }, onView: renderAll });
   renderAll(); onSelection();
 })();
 </script>

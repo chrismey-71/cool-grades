@@ -79,6 +79,26 @@ if(!$class||!$subject){
 require_teacher_active_assignment($u,$class_id,$subject_id);
 require_class_writable($pdo,$class_id);
 
+// Stundeninhalt schnell speichern (AJAX), ohne einen Eintrag anzulegen.
+// Nur für Stunden dieser Klasse und dieses Fachs.
+function participation_lesson_topic_clean(string $topic): string {
+  $topic=trim(str_replace("\r\n","\n",$topic));
+  return mb_strlen($topic)>2000 ? mb_substr($topic,0,2000) : $topic;
+}
+if($_SERVER['REQUEST_METHOD']==='POST' && (string)($_POST['action'] ?? '')==='save_lesson_topic'){
+  header('Content-Type: application/json; charset=utf-8');
+  if(!csrf_valid()){ http_response_code(400); echo json_encode(['ok'=>false,'error'=>'Sitzung abgelaufen. Bitte Seite neu laden.']); exit; }
+  $topicLessonId=(int)($_POST['topic_lesson_id'] ?? 0);
+  $st=$pdo->prepare("SELECT id FROM lesson_sessions WHERE id=? AND class_id=? AND subject_id=?");
+  $st->execute([$topicLessonId,$class_id,$subject_id]);
+  if(!$st->fetchColumn()){ http_response_code(404); echo json_encode(['ok'=>false,'error'=>'Stunde nicht gefunden.']); exit; }
+  $topic=participation_lesson_topic_clean((string)($_POST['lesson_topic'] ?? ''));
+  $pdo->prepare("UPDATE lesson_sessions SET topic=? WHERE id=? AND class_id=? AND subject_id=?")->execute([$topic!==''?$topic:null,$topicLessonId,$class_id,$subject_id]);
+  app_log('info','participation_new lesson topic saved',['teacher_id'=>(int)$u['id'],'lesson_id'=>$topicLessonId]);
+  echo json_encode(['ok'=>true,'topic'=>$topic]);
+  exit;
+}
+
 // Recent lessons for this teacher+class+subject, for the "Stundenkontext"
 // dropdown below. Explicitly windowed by date (rather than just "closest N
 // rows") so that entries made after the fact - sometimes a couple of weeks
@@ -613,6 +633,14 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         foreach($tags as $t){ $insT->execute([$eid,$t,now_iso()]); }
       }
 
+      // Stundeninhalt aus dem Feld „Stunde“ mitspeichern (falls geändert).
+      if($lesson_id && array_key_exists('lesson_topic',$_POST)){
+        $newTopic=participation_lesson_topic_clean((string)$_POST['lesson_topic']);
+        if($newTopic!==trim((string)($lesson['topic'] ?? ''))){
+          $pdo->prepare("UPDATE lesson_sessions SET topic=? WHERE id=? AND class_id=? AND subject_id=?")->execute([$newTopic!==''?$newTopic:null,(int)$lesson_id,$class_id,$subject_id]);
+        }
+      }
+
       $pdo->commit();
       emit_event('participation_recorded',[
         'class_id'=>$class_id,'subject_id'=>$subject_id,'count'=>count($sel_student_ids),
@@ -803,6 +831,19 @@ $pn_short_lesson=function(array $ls): string {
   }
   return $txt;
 };
+// Kopfzeile des Felds „Stunde“: Wochentag, Datum, UE/Uhrzeit, Raum (ohne Thema).
+$pn_lesson_when=function(array $ls): string {
+  $d=(string)($ls['lesson_date'] ?? '');
+  $wd=['Mo','Di','Mi','Do','Fr','Sa','So'];
+  $txt=$d!=='' ? $wd[(int)date('N', strtotime($d))-1].', '.date('d.m.', strtotime($d)).(date('Y', strtotime($d))!==date('Y') ? date('Y', strtotime($d)) : '') : '';
+  if(!empty($ls['lesson_unit'])) $txt.=' · UE '.$ls['lesson_unit'];
+  if(!empty($ls['start_time'])){
+    $txt.=' · '.substr((string)$ls['start_time'],0,5);
+    if(!empty($ls['end_time'])) $txt.='–'.substr((string)$ls['end_time'],0,5);
+  }
+  if(!empty($ls['room'])) $txt.=' · '.$ls['room'];
+  return $txt;
+};
 $can_delete_lesson=false;
 if($lesson_id){
   $st=$pdo->prepare("SELECT COUNT(*) FROM participation_events WHERE lesson_id=?");
@@ -975,6 +1016,80 @@ $pn_open_sheet = $_SERVER['REQUEST_METHOD']==='POST' && !empty($checked_students
           </div>
         <?php endif; ?>
 
+        <div class="pn-lesson" id="pnLesson" data-tone="blue">
+          <?php if($lesson_id && $lesson): ?>
+            <input type="hidden" name="event_date" id="eventDateHidden" value="<?php echo h($event_date_value); ?>">
+            <div class="pn-lesson-head">
+              <span class="pn-lesson-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></span>
+              <div class="pn-lesson-when">
+                <b><?php echo h($pn_lesson_when($lesson)); ?></b>
+                <span><?php echo ($lesson['source'] ?? 'manual')==='webuntis' ? 'Stunde aus WebUntis' : 'Stunde'; ?></span>
+              </div>
+              <?php if($can_delete_lesson && !$simple_entry_mode): ?>
+                <button type="submit" class="pn-lesson-delete" form="pnLessonDeleteForm" onclick="return confirm('Diese Stunde wirklich löschen? Es gibt noch keine Einträge dazu.');">Stunde löschen</button>
+              <?php endif; ?>
+            </div>
+            <?php if(!$simple_entry_mode): ?>
+              <div class="pn-lesson-topic">
+                <label class="pn-lesson-label" for="pnLessonTopic">Stundeninhalt <span class="pn-optional">optional</span></label>
+                <div class="pn-lesson-topic-row">
+                  <textarea class="input pn-textarea pn-lesson-topic-input" id="pnLessonTopic" name="lesson_topic" rows="1" data-saved="<?php echo h((string)($lesson['topic'] ?? '')); ?>" placeholder="Was war heute Thema? z. B. Zahlungsverkehr: SEPA-Überweisung"><?php echo h(array_key_exists('lesson_topic',$_POST) ? (string)$_POST['lesson_topic'] : (string)($lesson['topic'] ?? '')); ?></textarea>
+                  <button type="button" class="btn secondary small pn-lesson-topic-save" id="pnLessonTopicSave" data-lesson-id="<?php echo (int)$lesson_id; ?>" hidden>Speichern</button>
+                </div>
+                <div class="pn-small pn-lesson-topic-state" id="pnLessonTopicState" aria-live="polite"></div>
+              </div>
+            <?php endif; ?>
+          <?php else: ?>
+            <div class="pn-lesson-grid">
+              <div class="pn-lesson-cell">
+                <label class="pn-lesson-label" for="eventDate">Datum</label>
+                <input class="input" type="date" <?php echo $event_date_locked?'':'name="event_date"'; ?> id="eventDate" value="<?php echo h($event_date_value); ?>" <?php echo $event_date_locked?'disabled aria-disabled="true" data-lesson-locked="1"':''; ?>>
+                <input type="hidden" name="event_date" id="eventDateHidden" value="<?php echo h($event_date_value); ?>" <?php echo $event_date_locked?'':'disabled'; ?>>
+                <div id="eventDateLockHint" class="pn-small" style="<?php echo $event_date_locked?'':'display:none'; ?>">Datum kommt aus der Stunde.</div>
+              </div>
+              <?php if(!$simple_entry_mode): ?>
+                <div class="pn-lesson-cell pn-lesson-cell-wide">
+                  <label class="pn-lesson-label" for="lessonSelect">Stunde</label>
+                  <select class="input" name="lesson_id" id="lessonSelect">
+                    <option value="0" data-topic="">– ohne Stunde –</option>
+                    <?php foreach($recent_lessons as $ls): ?>
+                      <?php
+                        $txt=$lesson_label($ls);
+                        $is_selected = isset($_POST['lesson_id'])
+                          ? ((int)$_POST['lesson_id']===(int)$ls['id'])
+                          : ($suggested_lesson_id>0 && $suggested_lesson_id===(int)$ls['id']);
+                      ?>
+                      <option value="<?php echo (int)$ls['id']; ?>" data-date="<?php echo h($ls['lesson_date']); ?>" data-topic="<?php echo h((string)($ls['topic'] ?? '')); ?>" data-subgroup="<?php echo h(strtolower((string)($ls['webuntis_subgroup'] ?? ''))); ?>" <?php echo $is_selected?'selected':''; ?>><?php echo h($txt); ?><?php echo ($ls['source'] ?? 'manual')==='webuntis' ? ' (WebUntis)' : ''; ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                  <?php if($suggested_lesson_id>0 && !isset($_POST['lesson_id'])): ?>
+                    <div class="pn-small">Vorschlag: heutige WebUntis-Stunde.</div>
+                  <?php endif; ?>
+                </div>
+              <?php endif; ?>
+            </div>
+            <?php if(!$simple_entry_mode): ?>
+              <div class="pn-lesson-topic" id="pnLessonTopicWrap" hidden>
+                <label class="pn-lesson-label" for="pnLessonTopic">Stundeninhalt <span class="pn-optional">optional</span></label>
+                <div class="pn-lesson-topic-row">
+                  <textarea class="input pn-textarea pn-lesson-topic-input" id="pnLessonTopic" name="lesson_topic" rows="1" data-saved="" disabled placeholder="Was war heute Thema? z. B. Zahlungsverkehr: SEPA-Überweisung"></textarea>
+                  <button type="button" class="btn secondary small pn-lesson-topic-save" id="pnLessonTopicSave" data-lesson-id="0" hidden>Speichern</button>
+                </div>
+                <div class="pn-small pn-lesson-topic-state" id="pnLessonTopicState" aria-live="polite"></div>
+              </div>
+              <label class="pn-check pn-lesson-new">
+                <input type="checkbox" name="create_lesson" value="1" id="createLessonToggle" <?php echo (isset($_POST['create_lesson']) && (string)$_POST['create_lesson']==='1')?'checked':''; ?>>
+                <span>Neue Stunde anlegen</span>
+              </label>
+              <div id="createLessonFields" class="pn-row3" style="<?php echo (isset($_POST['create_lesson']) && (string)$_POST['create_lesson']==='1')?'':'display:none'; ?>">
+                <div><label class="pn-small" for="pnNewLessonDate">Datum</label><input class="input" type="date" id="pnNewLessonDate" name="lesson_date" value="<?php echo h($_POST['lesson_date'] ?? date('Y-m-d')); ?>"></div>
+                <div><label class="pn-small" for="lessonUnit">UE</label><input class="input" type="number" min="1" max="12" name="lesson_unit" id="lessonUnit" placeholder="z. B. 3" value="<?php echo h($_POST['lesson_unit'] ?? ''); ?>"><?php if($ue_legend): ?><div class="pn-small"><?php echo h($ue_legend); ?></div><?php endif; ?></div>
+                <div><label class="pn-small" for="pnNewLessonTopic">Stundeninhalt</label><input class="input" id="pnNewLessonTopic" name="topic" placeholder="z. B. Arbeitsvertrag" value="<?php echo h($_POST['topic'] ?? ''); ?>"></div>
+              </div>
+            <?php endif; ?>
+          <?php endif; ?>
+        </div>
+
         <div class="pn-field" id="pnFieldImpact" data-tone="green">
           <div class="pn-label" id="pnImpactLabel">Eindruck</div>
           <select class="pn-native" name="impact_option_id" id="impactSelect" aria-labelledby="pnImpactLabel" tabindex="-1">
@@ -1020,77 +1135,14 @@ $pn_open_sheet = $_SERVER['REQUEST_METHOD']==='POST' && !empty($checked_students
           </div>
         </div>
 
-        <div class="pn-field" id="pnFieldGroup" data-tone="teal">
-          <div class="pn-label" id="pnGroupLabel">Beobachtungsbereich
-            <details class="pn-info"><summary aria-label="Erklärung zum Beobachtungsbereich">?</summary>
-              <div class="pn-info-body">Kognitiver Schwerpunkt der Beobachtung, angelehnt an Bloom: Verstehen/Erfassen = Erinnern &amp; Verstehen · Anwenden/Transfer = Anwenden &amp; Analysieren · Argumentieren/Erklären = Bewerten · Gestalten/Eigene Lösung = Erschaffen. Methoden-, Sozial- und Selbstkompetenz erfasst du über „Kompetenz“ oben.</div>
-            </details>
-          </div>
-          <div class="pn-groups" role="radiogroup" aria-labelledby="pnGroupLabel">
-            <?php foreach($groupsAxis1 as $o): $oid=(int)$o['id']; $inputId='obs_axis1_'.$oid; ?>
-              <div class="axis-btn-item">
-                <input class="groupAxisRadio axis-btn-input" type="radio" id="<?php echo h($inputId); ?>" name="group_axis1_id" value="<?php echo (int)$oid; ?>" <?php echo in_array($oid,$checked_groups,true)?'checked':''; ?>>
-                <label class="axis-btn pn-group-btn" for="<?php echo h($inputId); ?>"><?php echo h($o['label']); ?></label>
-              </div>
-            <?php endforeach; ?>
-          </div>
-        </div>
-
         <div id="pedagogicalHintBox" class="pn-hint flash <?php echo $current_hint['level']==='error' ? 'error' : 'info'; ?>"><?php echo h($current_hint['text']); ?></div>
 
-        <div class="pn-field" data-tone="slate">
-          <label class="pn-label" for="pnReasonText">Kurze Beobachtung<?php echo $simple_entry_mode?'':' <span class="pn-optional">(optional)</span>'; ?></label>
-          <textarea class="input pn-textarea" id="pnReasonText" name="reason_text" rows="2" oninput="this.style.height='auto';this.style.height=(this.scrollHeight+2)+'px'" <?php echo $simple_entry_mode?'data-required="1"':''; ?> placeholder="z. B. Fachbegriffe sicher verwendet"><?php echo h($_POST['reason_text'] ?? ''); ?></textarea>
-        </div>
-
-        <details class="pn-details" id="pnDetails" data-tone="amber" <?php echo $pn_details_open?'open':''; ?>>
+        <details class="pn-details pn-details-optional" id="pnDetails" data-tone="amber" <?php echo ($pn_details_open || $sel_reason>0)?'open':''; ?>>
           <summary>
-            <span class="pn-details-title">Details</span>
-            <span class="pn-details-summary" id="pnDetailsSummary">Datum, Leistungsart, Unterricht<?php echo $simple_entry_mode?'':', Kriterien, Vorlagen'; ?></span>
+            <span class="pn-details-title">Details <span class="pn-badge-optional">optional</span></span>
+            <span class="pn-details-summary" id="pnDetailsSummary">Leistungsart, Unterricht<?php echo $simple_entry_mode?'':', Kriterien'; ?> – nur ausfüllen, wenn es hilft</span>
           </summary>
           <div class="pn-details-body">
-
-            <div class="pn-dgroup">
-              <div class="pn-dlabel">Datum und Stunde</div>
-              <input class="input" type="date" <?php echo $event_date_locked?'':'name="event_date"'; ?> id="eventDate" value="<?php echo h($event_date_value); ?>" <?php echo $event_date_locked?'disabled aria-disabled="true" data-lesson-locked="1"':''; ?> aria-label="Datum">
-              <input type="hidden" name="event_date" id="eventDateHidden" value="<?php echo h($event_date_value); ?>" <?php echo $event_date_locked?'':'disabled'; ?>>
-              <div id="eventDateLockHint" class="pn-small" style="<?php echo $event_date_locked?'':'display:none'; ?>">Datum kommt aus der Stunde.</div>
-              <?php if(!$simple_entry_mode): ?>
-                <?php if($lesson_id && $lesson): ?>
-                  <div class="pn-small">Verknüpft mit: <b><?php echo h($lesson_label($lesson)); ?></b><?php if(($lesson['source'] ?? 'manual')==='webuntis'): ?> (WebUntis)<?php endif; ?></div>
-                  <?php if($can_delete_lesson): ?>
-                    <div class="pn-small">Zu dieser Stunde gibt es noch keine Einträge. <button type="submit" class="linklike lf-del" form="pnLessonDeleteForm" onclick="return confirm('Diese Stunde wirklich löschen?');">Stunde löschen</button></div>
-                  <?php endif; ?>
-                <?php else: ?>
-                  <label class="pn-small" for="lessonSelect" style="display:block;margin-top:8px">Stunde verknüpfen</label>
-                  <select class="input" name="lesson_id" id="lessonSelect">
-                    <option value="0">– keine Verknüpfung –</option>
-                    <?php foreach($recent_lessons as $ls): ?>
-                      <?php
-                        $txt=$lesson_label($ls);
-                        $is_selected = isset($_POST['lesson_id'])
-                          ? ((int)$_POST['lesson_id']===(int)$ls['id'])
-                          : ($suggested_lesson_id>0 && $suggested_lesson_id===(int)$ls['id']);
-                      ?>
-                      <option value="<?php echo (int)$ls['id']; ?>" data-date="<?php echo h($ls['lesson_date']); ?>" data-subgroup="<?php echo h(strtolower((string)($ls['webuntis_subgroup'] ?? ''))); ?>" <?php echo $is_selected?'selected':''; ?>><?php echo h($txt); ?><?php echo ($ls['source'] ?? 'manual')==='webuntis' ? ' (WebUntis)' : ''; ?></option>
-                    <?php endforeach; ?>
-                  </select>
-                  <?php if($suggested_lesson_id>0 && !isset($_POST['lesson_id'])): ?>
-                    <div class="pn-small">Vorschlag: heutige WebUntis-Stunde.</div>
-                  <?php endif; ?>
-                  <label class="pn-check" style="margin-top:8px">
-                    <input type="checkbox" name="create_lesson" value="1" id="createLessonToggle" <?php echo (isset($_POST['create_lesson']) && (string)$_POST['create_lesson']==='1')?'checked':''; ?>>
-                    <span>Neue Stunde anlegen</span>
-                  </label>
-                  <div id="createLessonFields" class="pn-row3" style="<?php echo (isset($_POST['create_lesson']) && (string)$_POST['create_lesson']==='1')?'':'display:none'; ?>">
-                    <div><label class="pn-small">Datum</label><input class="input" type="date" name="lesson_date" value="<?php echo h($_POST['lesson_date'] ?? date('Y-m-d')); ?>"></div>
-                    <div><label class="pn-small">UE</label><input class="input" type="number" min="1" max="12" name="lesson_unit" id="lessonUnit" placeholder="z. B. 3" value="<?php echo h($_POST['lesson_unit'] ?? ''); ?>"><?php if($ue_legend): ?><div class="pn-small"><?php echo h($ue_legend); ?></div><?php endif; ?></div>
-                    <div><label class="pn-small">Thema (optional)</label><input class="input" name="topic" placeholder="z. B. Arbeitsvertrag" value="<?php echo h($_POST['topic'] ?? ''); ?>"></div>
-                  </div>
-                <?php endif; ?>
-              <?php endif; ?>
-            </div>
-
             <div class="pn-dgroup">
               <div class="pn-dlabel">Leistungsart</div>
               <div class="pn-chiprow">
@@ -1169,21 +1221,23 @@ $pn_open_sheet = $_SERVER['REQUEST_METHOD']==='POST' && !empty($checked_students
               </div>
 
               <div class="pn-dgroup">
-                <div class="pn-dlabel">Vorlagen</div>
-                <div class="pn-small">Eine Vorlage merkt sich Anlass, Eindruck, Bereich, Leistungsart, Unterricht, kurze Beobachtung und Kriterien – nicht Stunde, Datum und Personen. Vorlagen gelten je Fach.</div>
                 <select class="pn-native" name="preset_id" id="presetSelect" tabindex="-1" aria-label="Vorlage">
                   <option value="0">– keine –</option>
                   <?php foreach($presets as $preset): ?>
                     <option value="<?php echo (int)$preset['id']; ?>" <?php echo $selected_preset_id===(int)$preset['id']?'selected':''; ?>><?php echo h($preset['name']); ?></option>
                   <?php endforeach; ?>
                 </select>
-                <div class="pn-preset-save">
-                  <input class="input" name="preset_name" value="<?php echo h($preset_name_input); ?>" maxlength="120" placeholder="Name, z. B. Hausübungskontrolle" aria-label="Name der Vorlage">
-                  <button class="btn secondary" name="action" value="save_preset" formnovalidate>Als Vorlage speichern</button>
-                  <?php if($selected_preset_id>0): ?>
-                    <button class="btn secondary" name="action" value="update_preset" formnovalidate title="Überschreibt die ausgewählte Vorlage mit der aktuellen Auswahl.">Vorlage aktualisieren</button>
-                  <?php endif; ?>
-                </div>
+                <details class="pn-subdetails"<?php echo $preset_name_input!==''?' open':''; ?>>
+                  <summary>Aktuelle Auswahl als Vorlage speichern …</summary>
+                  <div class="pn-small">Eine Vorlage merkt sich Anlass, Eindruck, Bereich, Leistungsart, Unterricht, kurze Beobachtung und Kriterien – nicht Stunde, Datum und Personen. Vorlagen gelten je Fach.</div>
+                  <div class="pn-preset-save">
+                    <input class="input" name="preset_name" value="<?php echo h($preset_name_input); ?>" maxlength="120" placeholder="Name, z. B. Hausübungskontrolle" aria-label="Name der Vorlage">
+                    <button class="btn secondary" name="action" value="save_preset" formnovalidate>Als Vorlage speichern</button>
+                    <?php if($selected_preset_id>0): ?>
+                      <button class="btn secondary" name="action" value="update_preset" formnovalidate title="Überschreibt die ausgewählte Vorlage mit der aktuellen Auswahl.">Vorlage aktualisieren</button>
+                    <?php endif; ?>
+                  </div>
+                </details>
               </div>
             <?php endif; ?>
 
@@ -1194,6 +1248,28 @@ $pn_open_sheet = $_SERVER['REQUEST_METHOD']==='POST' && !empty($checked_students
             </div>
           </div>
         </details>
+
+        <div class="pn-field" id="pnFieldGroup" data-tone="teal">
+          <div class="pn-label" id="pnGroupLabel">Beobachtungsbereich
+            <details class="pn-info"><summary aria-label="Erklärung zum Beobachtungsbereich">?</summary>
+              <div class="pn-info-body">Kognitiver Schwerpunkt der Beobachtung, angelehnt an Bloom: Verstehen/Erfassen = Erinnern &amp; Verstehen · Anwenden/Transfer = Anwenden &amp; Analysieren · Argumentieren/Erklären = Bewerten · Gestalten/Eigene Lösung = Erschaffen. Methoden-, Sozial- und Selbstkompetenz erfasst du über „Kompetenz“ oben.</div>
+            </details>
+          </div>
+          <div class="pn-groups" role="radiogroup" aria-labelledby="pnGroupLabel">
+            <?php foreach($groupsAxis1 as $o): $oid=(int)$o['id']; $inputId='obs_axis1_'.$oid; ?>
+              <div class="axis-btn-item">
+                <input class="groupAxisRadio axis-btn-input" type="radio" id="<?php echo h($inputId); ?>" name="group_axis1_id" value="<?php echo (int)$oid; ?>" <?php echo in_array($oid,$checked_groups,true)?'checked':''; ?>>
+                <label class="axis-btn pn-group-btn" for="<?php echo h($inputId); ?>"><?php echo h($o['label']); ?></label>
+              </div>
+            <?php endforeach; ?>
+          </div>
+        </div>
+
+        <div class="pn-field" data-tone="slate">
+          <label class="pn-label" for="pnReasonText">Kurze Beobachtung<?php echo $simple_entry_mode?'':' <span class="pn-optional">(optional)</span>'; ?></label>
+          <textarea class="input pn-textarea" id="pnReasonText" name="reason_text" rows="2" oninput="this.style.height='auto';this.style.height=(this.scrollHeight+2)+'px'" <?php echo $simple_entry_mode?'data-required="1"':''; ?> placeholder="z. B. Fachbegriffe sicher verwendet"><?php echo h($_POST['reason_text'] ?? ''); ?></textarea>
+        </div>
+
       </div>
 
       <div class="pn-error" id="pnError" role="alert" hidden></div>
@@ -1738,15 +1814,13 @@ $pn_open_sheet = $_SERVER['REQUEST_METHOD']==='POST' && !empty($checked_students
     function ids_nonempty(){ return checkedIds().length>0; }
     UI.init({
       count: ()=>checkedIds().length,
+      names: ()=>checkedIds().map(nameOf).map(n=>n.split(',').reverse().join(' ').trim()),
       clear: ()=>clearStudentSelection(),
+      only: (id)=>{ applyStudentSet(new Set([String(id)])); window.pnSelectionChanged(String(id), true); },
       onView: ()=>syncSeatHighlights(),
     });
     document.addEventListener('cg:relevancechange', updateBar);
     document.querySelectorAll('.studentCb').forEach(cb=>cb.addEventListener('change', ()=>{
-      // Listenansicht: ohne "Mehrere" ersetzt ein Häkchen die Auswahl.
-      if(cb.checked && !UI.multi){
-        document.querySelectorAll('.studentCb:checked').forEach(o=>{ if(o!==cb) o.checked=false; });
-      }
       syncSeatHighlights(); updateCriteriaChipCounts();
       window.pnSelectionChanged(cb.checked?cb.value:'');
     }));
@@ -1788,13 +1862,84 @@ $pn_open_sheet = $_SERVER['REQUEST_METHOD']==='POST' && !empty($checked_students
       if(missing.length){
         e.preventDefault();
         if(missing.indexOf('UE der neuen Stunde')!==-1) document.getElementById('pnDetails').open=true;
-        if(missing[0]==='Person' && isMobile()){ closeSheet(false); document.querySelector('.pn-students').scrollIntoView({behavior:'smooth',block:'start'}); }
+        if(missing[0]==='Person'){ closeSheet(false); document.querySelector('.pn-students').scrollIntoView({behavior:'smooth',block:'start'}); }
         else { const first=document.querySelector('.pn-entry .has-error'); if(first) first.scrollIntoView({behavior:'smooth',block:'center'}); }
       }
     });
 
     // Nach einem Fehler vom Server mit bereits gewählten Personen: Fenster offen lassen.
-    if(form.getAttribute('data-open-sheet')==='1' && isMobile()) openSheet();
+    if(form.getAttribute('data-open-sheet')==='1') openSheet();
+
+    /* ---------- Details öffnen sich nach der Wahl des Anlasses ---------- */
+    // Nur einmal automatisch; wer „Details“ selbst zuklappt, bekommt es
+    // nicht wieder aufgedrängt.
+    const det=document.getElementById('pnDetails');
+    let detUserClosed=false;
+    if(det){
+      const sum=det.querySelector('summary');
+      if(sum) sum.addEventListener('click', ()=>{ if(det.open) detUserClosed=true; });
+      document.querySelectorAll('.pn-choice[data-target="reasonSelect"]').forEach(b=>b.addEventListener('click', ()=>{
+        if(!det.open && !detUserClosed){ det._autoOpened=true; det.open=true; }
+      }));
+    }
+
+    /* ---------- Stundeninhalt ---------- */
+    const topic=document.getElementById('pnLessonTopic');
+    const topicSave=document.getElementById('pnLessonTopicSave');
+    const topicState=document.getElementById('pnLessonTopicState');
+    const topicWrap=document.getElementById('pnLessonTopicWrap');
+    function autosize(el){ if(!el) return; el.style.height='auto'; el.style.height=(el.scrollHeight+2)+'px'; }
+    function topicDirty(){
+      if(!topic || !topicSave) return;
+      const changed=topic.value.trim()!==(topic.getAttribute('data-saved')||'').trim();
+      topicSave.hidden=!changed;
+      if(topicState) topicState.textContent = changed ? 'Wird auch mit dem Eintrag gespeichert.' : '';
+    }
+    if(topic){
+      topic.addEventListener('input', ()=>{ autosize(topic); topicDirty(); });
+      autosize(topic); topicDirty();
+    }
+    const lessonSel=document.getElementById('lessonSelect');
+    function syncTopicToLesson(){
+      if(!topicWrap || !topic || !lessonSel) return;
+      const opt=lessonSel.options[lessonSel.selectedIndex];
+      const id=parseInt(lessonSel.value||'0',10);
+      const creating=document.getElementById('createLessonToggle');
+      const show=id>0 && !(creating && creating.checked);
+      topicWrap.hidden=!show; topic.disabled=!show;
+      if(show){
+        const t=(opt && opt.getAttribute('data-topic')) || '';
+        topic.value=t; topic.setAttribute('data-saved', t);
+        if(topicSave) topicSave.setAttribute('data-lesson-id', String(id));
+        autosize(topic); topicDirty();
+      }
+    }
+    if(lessonSel){ lessonSel.addEventListener('change', syncTopicToLesson); syncTopicToLesson(); }
+    const createToggle=document.getElementById('createLessonToggle');
+    if(createToggle) createToggle.addEventListener('change', syncTopicToLesson);
+    if(topicSave){
+      topicSave.addEventListener('click', ()=>{
+        const fd=new FormData();
+        fd.append('action','save_lesson_topic');
+        fd.append('class_id', form.querySelector('[name=class_id]').value);
+        fd.append('subject_id', form.querySelector('[name=subject_id]').value);
+        fd.append('topic_lesson_id', topicSave.getAttribute('data-lesson-id')||'0');
+        fd.append('lesson_topic', topic.value);
+        const tok=form.querySelector('[name=_csrf]'); if(tok) fd.append('_csrf', tok.value);
+        topicSave.disabled=true;
+        fetch(form.getAttribute('action')||window.location.href, {method:'POST', body:fd, credentials:'same-origin'})
+          .then(r=>r.json().catch(()=>({ok:false,error:'Unerwartete Antwort. Bitte Seite neu laden.'})))
+          .catch(()=>({ok:false,error:'Keine Verbindung. Bitte erneut versuchen.'}))
+          .then(res=>{
+            topicSave.disabled=false;
+            if(!res.ok){ if(topicState) topicState.textContent=res.error||'Speichern fehlgeschlagen.'; return; }
+            topic.setAttribute('data-saved', res.topic||'');
+            if(lessonSel){ const o=lessonSel.options[lessonSel.selectedIndex]; if(o) o.setAttribute('data-topic', res.topic||''); }
+            topicDirty();
+            if(window.EntryUI) window.EntryUI.toast('Stundeninhalt gespeichert.');
+          });
+      });
+    }
     updateBar();
   })();
   </script>
