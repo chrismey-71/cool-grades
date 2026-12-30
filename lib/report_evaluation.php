@@ -4,6 +4,7 @@ require_once __DIR__.'/oral_assessments.php';
 require_once __DIR__.'/school_years.php';
 require_once __DIR__.'/assessment_summaries.php';
 require_once __DIR__.'/participation_pedagogical_mode.php';
+require_once __DIR__.'/participation_profile.php';
 
 function report_eval_normalize_rating_label(?string $label): array {
   $label = trim((string)$label);
@@ -641,6 +642,9 @@ function report_build_student_summaries(PDO $pdo, int $classId, int $subjectId, 
 
   $eventIds = [];
   $eventToStudent = [];
+  // Je Eintrag die beschreibenden Felder für das Mitarbeitsbild
+  // (lib/participation_profile.php). Sie verändern den MA-Vorschlag nicht.
+  $profileEvents = [];
   foreach($events as $event){
     $eid = (int)$event['id'];
     $sid = (int)$event['student_id'];
@@ -664,6 +668,16 @@ function report_build_student_summaries(PDO $pdo, int $classId, int $subjectId, 
     elseif($classification === 'neutral') $summaries[$sid]['neutral_count']++;
     else $summaries[$sid]['unrated_count']++;
     if($score !== null) $summaries[$sid]['participation_scores'][] = $score;
+    $profileEvents[$eid] = [
+      'sid' => $sid,
+      'score' => $score,
+      'class' => $classification,
+      'reason' => (string)($event['reason_label'] ?? ''),
+      'phase' => (string)($event['phase_label'] ?? ''),
+      'social' => (string)($event['social_label'] ?? ''),
+      'homework' => (string)($event['homework_label'] ?? ''),
+      'areas' => [], 'criteria' => [], 'perf' => [], 'lbv' => [],
+    ];
 
     $comment = trim((string)($event['reason_text'] ?? ''));
     if($comment !== ''){
@@ -687,10 +701,10 @@ function report_build_student_summaries(PDO $pdo, int $classId, int $subjectId, 
     foreach($chunks as $chunk){
       $in = '('.implode(',', array_fill(0, count($chunk), '?')).')';
 
-      $st = $pdo->prepare("SELECT peo.event_id, po.label
+      $st = $pdo->prepare("SELECT peo.event_id, po.label, po.opt_type
                            FROM participation_event_options peo
                            JOIN participation_options po ON po.id=peo.option_id
-                           WHERE peo.event_id IN $in AND po.opt_type='observation_group'
+                           WHERE peo.event_id IN $in AND po.opt_type IN ('observation_group','performance')
                            ORDER BY po.sort, po.label");
       $st->execute($chunk);
       foreach($st->fetchAll() as $row){
@@ -698,6 +712,11 @@ function report_build_student_summaries(PDO $pdo, int $classId, int $subjectId, 
         $sid = $eventToStudent[$eid] ?? 0;
         if(!$sid || !isset($summaries[$sid])) continue;
         $label = (string)$row['label'];
+        if((string)$row['opt_type'] === 'performance'){
+          if(isset($profileEvents[$eid])) $profileEvents[$eid]['perf'][] = $label;
+          continue;
+        }
+        if(isset($profileEvents[$eid])) $profileEvents[$eid]['areas'][] = $label;
         $summaries[$sid]['focus_counts'][$label] = ($summaries[$sid]['focus_counts'][$label] ?? 0) + 2;
       }
 
@@ -712,6 +731,7 @@ function report_build_student_summaries(PDO $pdo, int $classId, int $subjectId, 
         $sid = $eventToStudent[$eid] ?? 0;
         if(!$sid || !isset($summaries[$sid])) continue;
         $label = (string)$row['label'];
+        if(isset($profileEvents[$eid])) $profileEvents[$eid]['criteria'][] = $label;
         $summaries[$sid]['criteria_counts'][$label] = ($summaries[$sid]['criteria_counts'][$label] ?? 0) + 1;
       }
 
@@ -723,6 +743,7 @@ function report_build_student_summaries(PDO $pdo, int $classId, int $subjectId, 
         $tag = (string)$row['tag'];
         if(!$sid || !isset($summaries[$sid]) || !isset($summaries[$sid]['lbv_counts'][$tag])) continue;
         $summaries[$sid]['lbv_counts'][$tag]++;
+        if(isset($profileEvents[$eid]) && !in_array($tag, $profileEvents[$eid]['lbv'], true)) $profileEvents[$eid]['lbv'][] = $tag;
       }
     }
   }
@@ -775,6 +796,10 @@ function report_build_student_summaries(PDO $pdo, int $classId, int $subjectId, 
     }
   }
 
+  $profileCatalog = participation_profile_area_catalog($pdo);
+  $profileEventsByStudent = [];
+  foreach($profileEvents as $pe){ $profileEventsByStudent[(int)$pe['sid']][] = $pe; }
+
   foreach($summaries as $sid => $summary){
     $documentedDayCount = count($summary['distinct_dates']);
     $dataBasis = report_eval_data_basis((int)$summary['participation_count'], $documentedDayCount);
@@ -826,6 +851,11 @@ function report_build_student_summaries(PDO $pdo, int $classId, int $subjectId, 
     $summary['oral_text'] = (string)$oral['text'];
     $summary['comments_text'] = $commentsText;
     $summary['note_proposal'] = $proposal;
+    $summary['profile'] = participation_profile_build(
+      $profileEventsByStudent[$sid] ?? [],
+      $profileCatalog,
+      isset($proposal['value']) && $proposal['value'] !== null ? (int)$proposal['value'] : null
+    );
     $summary['semester_hint'] = report_eval_semester_hint(array_merge($summary, [
       'written_avg' => $written['avg'],
       'data_basis' => $dataBasis,

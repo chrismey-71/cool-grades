@@ -439,6 +439,7 @@ else render_header('Berichte & Auswertungen',$u);
         <br>Ab 3 dokumentierten Tagen oder 3 verwertbaren Einträgen ist eine erste Einschätzung möglich; ab 6 dokumentierten Tagen gilt die Datenbasis in der Regel als gut.
         <br>Schwellen für den MA-Vorschlag: sehr stark positiv = eher 1, überwiegend positiv = eher 2, gemischt = eher 3, kritisch = eher 4, deutlich kritisch = eher 5.
         <br>Besondere mündliche und schriftliche Leistungen werden daneben getrennt ausgewiesen. Sie fließen in dieser Berichtsansicht nicht in den MA-Vorschlag ein.
+        <br><strong>Mitarbeitsbild:</strong> Beobachtungsbereich, Kriterien, Leistungsart, Anlass, Unterrichtsphase, Sozialform und LBV-Zuordnung verändern die Zahl nicht. Sie zeigen in der Detailansicht, wo die Mitarbeit stark ist, ob der Vorschlag zu den Notendefinitionen der LBV (§ 14) passt und wie breit die Beobachtung ist.
       </div>
     </div>
   </details>
@@ -529,7 +530,7 @@ else render_header('Berichte & Auswertungen',$u);
                 <br><span class="muted">gesp. Vorschlag: <?php echo h($finalSuggestionText); ?></span>
               <?php endif; ?>
             </td>
-            <td><?php echo h($summary['semester_hint']); ?></td>
+            <td><?php echo h($summary['semester_hint']); ?><?php if(!empty($summary['profile']['coverage']['n'])): ?><br><span class="muted">Grundlage: <?php echo h($summary['profile']['coverage']['label']); ?></span><?php endif; ?></td>
           </tr>
         <?php endforeach; ?>
       </tbody>
@@ -567,7 +568,7 @@ else render_header('Berichte & Auswertungen',$u);
             <span class="report-row-cell">
               <span class="report-row-label">MA-Vorschlag</span>
               <span class="report-chip <?php echo h($summary['note_proposal']['tone']); ?>"><?php echo h($maProposalShort); ?></span>
-              <span class="report-mini-note">nur Mitarbeit</span>
+              <span class="report-mini-note">nur Mitarbeit<?php if(!empty($summary['profile']['coverage']['n'])): ?> · Grundlage <?php echo h($summary['profile']['coverage']['label']); ?><?php endif; ?></span>
             </span>
             <span class="report-row-cell">
               <span class="report-row-label">bes. mündlich</span>
@@ -598,6 +599,7 @@ else render_header('Berichte & Auswertungen',$u);
               <div class="item"><span class="label">Kommentare / Auffälligkeiten</span><strong><?php echo h($summary['comments_text']); ?></strong></div>
             </div>
             <div class="muted" style="margin-top:10px"><strong>Entscheidungshilfe:</strong> <?php echo h($summary['semester_hint']); ?> · MA-Vorschlag: <?php echo h($maProposalShort); ?> (<?php echo h($summary['note_proposal']['explanation']); ?>)</div>
+            <?php echo participation_profile_render($summary['profile'] ?? [], $summary['note_proposal']); ?>
             <div class="report-inline-events">
               <strong>Mitarbeitseinträge – Kurzüberblick</strong>
               <?php if($summary['participation_details']): ?>
@@ -1103,6 +1105,7 @@ else render_header('Berichte & Auswertungen',$u);
       </div>
     </div>
   </div>
+  <div class="report-print-section" style="margin-top:14px"><?php echo participation_profile_render($selectedStudentSummary['profile'] ?? [], $selectedStudentSummary['note_proposal']); ?></div>
 <?php endif; ?>
 
 <?php else: ?>
