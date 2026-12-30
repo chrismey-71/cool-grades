@@ -259,25 +259,18 @@ $phases=load_participation_options($pdo,(int)$u['id'],$subject_id,'phase');
 $homeworks=load_participation_options($pdo,(int)$u['id'],$subject_id,'homework');
 
 $quick_enabled = ((string)($u['pref_participation_quick_pick_enabled'] ?? '1') !== '0');
-$quick_limit = (int)($u['pref_participation_quick_pick_limit'] ?? 10);
-if($quick_limit < 1) $quick_limit = 10;
-if($quick_limit > 30) $quick_limit = 30;
 
-$quick=[];
-if($quick_enabled){
+// Quick-Pick als Farbskala (wie eine bedingte Formatierung in Excel): Jede
+// Person wird in Liste und Sitzplan dezent eingefärbt – von Rot (selten dran)
+// über Gelb bis Grün (oft dran), gemessen an der Zahl ihrer Einträge in dieser
+// Klasse und diesem Fach im Verhältnis zum Klassendurchschnitt.
+//   Verhältnis ≤ 40 % → rot, ≈ 75 % → gelb, ≥ 110 % → grün (stufenlos dazwischen)
+//   letzter Eintrag älter als 4 Wochen → Wert × 0,7 (rückt Richtung Gelb/Rot)
+// Ersetzt die frühere Liste „Länger nicht dran“ mit begrenzter Anzahl
+// (pref_participation_quick_pick_limit wird nicht mehr verwendet).
+$pick_levels=[];
+if($quick_enabled && $students){
   try{
-    $quick_rotation_seed = (((int)date('z')) + ((int)$u['id'] * 7) + ($class_id * 13) + ($subject_id * 17)) % 9973;
-    $quickRows=[];
-    foreach($students as $studentRow){
-      $quickRows[]=[
-        'student_id'=>(int)$studentRow['id'],
-        'last_name'=>(string)$studentRow['last_name'],
-        'first_name'=>(string)$studentRow['first_name'],
-        'participation_count'=>0,
-        'last_event_date'=>null,
-      ];
-    }
-
     $statsByStudent=[];
     $st=$pdo->prepare("SELECT student_id, COUNT(*) AS participation_count, MAX(event_date) AS last_event_date
                        FROM participation_events
@@ -286,61 +279,26 @@ if($quick_enabled){
     $st->execute([(int)$u['id'],$class_id,$subject_id]);
     foreach($st->fetchAll() as $statRow){
       $statsByStudent[(int)$statRow['student_id']]=[
-        'participation_count'=>(int)($statRow['participation_count'] ?? 0),
-        'last_event_date'=>(string)($statRow['last_event_date'] ?? ''),
+        'count'=>(int)($statRow['participation_count'] ?? 0),
+        'last'=>(string)($statRow['last_event_date'] ?? ''),
       ];
     }
-
-    foreach($quickRows as &$quickRow){
-      $sid=(int)$quickRow['student_id'];
-      if(isset($statsByStudent[$sid])){
-        $quickRow['participation_count']=$statsByStudent[$sid]['participation_count'];
-        $quickRow['last_event_date']=$statsByStudent[$sid]['last_event_date'] !== '' ? $statsByStudent[$sid]['last_event_date'] : null;
-      }
-    }
-    unset($quickRow);
-
-    usort($quickRows, static function(array $a, array $b): int {
-      $countCmp=((int)$a['participation_count']) <=> ((int)$b['participation_count']);
-      if($countCmp !== 0) return $countCmp;
-
-      $aHasDate=!empty($a['last_event_date']);
-      $bHasDate=!empty($b['last_event_date']);
-      if($aHasDate !== $bHasDate) return $aHasDate ? 1 : -1;
-
-      if($aHasDate && $bHasDate){
-        $dateCmp=strcmp((string)$a['last_event_date'], (string)$b['last_event_date']);
-        if($dateCmp !== 0) return $dateCmp;
-      }
-
-      $lastCmp=strcasecmp((string)$a['last_name'], (string)$b['last_name']);
-      if($lastCmp !== 0) return $lastCmp;
-      return strcasecmp((string)$a['first_name'], (string)$b['first_name']);
-    });
-
-    $quickBuckets=[];
-    foreach($quickRows as $row){
-      $bucketKey=(int)($row['participation_count'] ?? 0).'|'.(string)($row['last_event_date'] ?? '');
-      if(!isset($quickBuckets[$bucketKey])) $quickBuckets[$bucketKey]=[];
-      $quickBuckets[$bucketKey][]=$row;
-    }
-
-    $quick=[];
-    foreach($quickBuckets as $bucketRows){
-      $count=count($bucketRows);
-      if($count>1){
-        $offset=$quick_rotation_seed % $count;
-        if($offset>0){
-          $bucketRows=array_merge(array_slice($bucketRows,$offset), array_slice($bucketRows,0,$offset));
-        }
-      }
-      foreach($bucketRows as $row){
-        $quick[]=$row;
-        if(count($quick)>=$quick_limit) break 2;
-      }
+    $pick_total=0;
+    foreach($students as $studentRow){ $pick_total += (int)($statsByStudent[(int)$studentRow['id']]['count'] ?? 0); }
+    $pick_avg = $pick_total / max(1, count($students));
+    $pick_stale_before = date('Y-m-d', strtotime('-28 days'));
+    foreach($students as $studentRow){
+      $sid=(int)$studentRow['id'];
+      $cnt=(int)($statsByStudent[$sid]['count'] ?? 0);
+      $last=(string)($statsByStudent[$sid]['last'] ?? '');
+      $ratio = $pick_avg > 0 ? $cnt / $pick_avg : 0.0;
+      $t = $cnt===0 ? 0.0 : max(0.0, min(1.0, ($ratio - 0.4) / 0.7));
+      if($last!=='' && $last < $pick_stale_before) $t *= 0.7;
+      $text = $cnt===0 ? 'noch kein Eintrag' : ($cnt.' '.($cnt===1?'Eintrag':'Einträge').($last!=='' ? ', zuletzt '.date('d.m.', strtotime($last)) : ''));
+      $pick_levels[$sid]=['h'=>(int)round($t*120),'text'=>$text];
     }
   }catch(Exception $quickEx){
-    $quick=[];
+    $pick_levels=[];
     app_log('warn','participation_new quick pick failed',[
       'teacher_id'=>(int)$u['id'],
       'class_id'=>$class_id,
@@ -900,18 +858,29 @@ $pn_open_sheet = $_SERVER['REQUEST_METHOD']==='POST' && !empty($checked_students
     <!-- ============ Wer? ============ -->
     <section class="pn-students" aria-labelledby="pnStudentsTitle">
       <?php echo entry_picker_head((bool)$seatingPlans); ?>
-      <?php echo entry_done_legend('in dieser Stunde'); ?>
+      <?php if($pick_levels): ?>
+        <div class="pn-rated-hint" id="studentAlreadyRatedHint"><span class="pn-done-mark" aria-hidden="true"></span> = in dieser Stunde schon erfasst.</div>
+      <?php else: ?>
+        <?php echo entry_done_legend('in dieser Stunde'); ?>
+      <?php endif; ?>
+      <?php if($pick_levels): ?>
+        <details class="pn-pick-legend" id="pnPickLegend">
+          <summary>
+            <span class="pn-pick-legend-title">Wie oft schon dran?</span>
+            <span class="pn-pick-legend-scale"><span>selten</span><span class="pn-pick-gradient" aria-hidden="true"></span><span>oft</span></span>
+            <span class="pn-pick-legend-more">Erklärung</span>
+          </summary>
+          <div class="pn-pick-legend-body">
+            Die Farbe zeigt, wie oft jemand in dieser Klasse und diesem Fach schon erfasst wurde – verglichen mit dem Klassendurchschnitt, stufenlos von <b>Rot</b> (noch kein oder kaum ein Eintrag) über <b>Gelb</b> (etwa drei Viertel des Durchschnitts) bis <b>Grün</b> (Durchschnitt oder mehr). Liegt der letzte Eintrag mehr als 4 Wochen zurück, rückt die Farbe Richtung Gelb.
+            In dieser Stunde schon Erfasste tragen ein <b>Häkchen</b>.
+            Ein- und ausblenden unter <a href="<?php echo h($bp); ?>/account.php#account-pref-quick-pick">Einstellungen → Quick-Pick</a>.
+          </div>
+        </details>
+        <script>window.pnPickLevels=<?php echo json_encode($pick_levels, JSON_UNESCAPED_UNICODE|JSON_HEX_TAG|JSON_HEX_AMP); ?>;</script>
+      <?php endif; ?>
 
       <div id="studentListView"<?php echo $seatingPlans?' style="display:none"':''; ?>>
         <input class="input pn-search" id="studentSearch" placeholder="Name suchen …" oninput="filterStudents()" aria-label="Schüler:in suchen">
-        <?php if($quick): ?>
-          <div class="pn-subhead">Länger nicht dran <a class="pn-subhead-link" href="<?php echo h($bp); ?>/account.php#account-pref-quick-pick">Einstellung</a></div>
-          <div class="pn-chiprow">
-            <?php foreach($quick as $q): ?>
-              <button type="button" class="pn-chip seatBox" data-student-id="<?php echo (int)$q['student_id']; ?>" onclick="toggleStudent(<?php echo (int)$q['student_id']; ?>)"><?php echo h($q['last_name'].', '.$q['first_name']); ?></button>
-            <?php endforeach; ?>
-          </div>
-        <?php endif; ?>
         <div class="pn-student-grid" id="studentGrid">
           <?php foreach($students as $s): ?>
             <?php
@@ -1396,6 +1365,34 @@ $pn_open_sheet = $_SERVER['REQUEST_METHOD']==='POST' && !empty($checked_students
     if(showSeat) syncSeatHighlights();
   }
 
+  // Quick-Pick-Farbskala: Liste, Raster- und freier Sitzplan werden dezent
+  // eingefärbt (Farbton --pick-h: 0 = rot, 60 = gelb, 120 = grün; Gestaltung
+  // in assets/app.css unter .pn-heat).
+  (function decoratePickLevels(){
+    const levels = window.pnPickLevels || null;
+    if(!levels) return;
+    document.querySelectorAll('.pn-students [data-student-id]').forEach(function(el){
+      const info = levels[el.getAttribute('data-student-id')];
+      if(!info) return;
+      const word = info.h < 40 ? 'selten dran' : (info.h < 85 ? 'etwas weniger dran' : 'oft dran');
+      el.classList.add('pn-heat');
+      el.style.setProperty('--pick-h', String(info.h));
+      if(el instanceof SVGElement){
+        let t = el.querySelector('title');
+        if(!t){ t = document.createElementNS('http://www.w3.org/2000/svg','title'); el.insertBefore(t, el.firstChild); }
+        t.textContent = word + ' (' + info.text + ')';
+      } else {
+        el.title = word + ' (' + info.text + ')';
+        if(!el.querySelector('.pn-heat-sr')){
+          const sr = document.createElement('span');
+          sr.className = 'pn-heat-sr';
+          sr.textContent = ', ' + word;
+          (el.querySelector('.student-name-label') || el).appendChild(sr);
+        }
+      }
+    });
+  })();
+
   function toggleSeatStudent(id){
     toggleStudent(id);
   }
@@ -1418,6 +1415,7 @@ $pn_open_sheet = $_SERVER['REQUEST_METHOD']==='POST' && !empty($checked_students
       const alreadyRated = !!(item && item.classList.contains('student-already-rated'));
       el.classList.toggle('is-selected', selected);
       el.classList.toggle('is-rated', !selected && alreadyRated);
+      el.classList.toggle('pn-done', alreadyRated);
       el.setAttribute('aria-pressed', selected ? 'true' : 'false');
       const countEl = el.querySelector('.pn-seat-count');
       if(countEl){
@@ -1433,6 +1431,18 @@ $pn_open_sheet = $_SERVER['REQUEST_METHOD']==='POST' && !empty($checked_students
       const alreadyRated = !!(cb && cb.closest('.studentItem') && cb.closest('.studentItem').classList.contains('student-already-rated'));
       el.classList.toggle('cs-on', selected);
       el.classList.toggle('cs-rated', !selected && alreadyRated);
+      // Häkchen „in dieser Stunde schon erfasst“ (bleibt auch bei Auswahl sichtbar).
+      if(alreadyRated && !el.querySelector('.pn-done-badge')){
+        const ns='http://www.w3.org/2000/svg', rect=el.querySelector('rect');
+        const w = rect ? parseFloat(rect.getAttribute('width')) : 72;
+        const hh = rect ? parseFloat(rect.getAttribute('height')) : 30;
+        const g=document.createElementNS(ns,'g');
+        g.setAttribute('class','pn-done-badge');
+        g.setAttribute('transform','translate('+(w/2-3)+' '+(-hh/2+3)+')');
+        g.innerHTML='<circle r="7.5"/><path d="M-3.4 0.2 L-1 2.6 L3.6 -2.2"/>';
+        el.appendChild(g);
+      }
+      el.classList.toggle('pn-done', alreadyRated);
     });
   }
 

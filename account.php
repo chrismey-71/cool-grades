@@ -51,7 +51,8 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         if(!in_array($quickPickEnabledRaw,['0','1'],true)) $quickPickEnabledRaw='1';
         $quickPickEnabled = (int)$quickPickEnabledRaw;
 
-        $quickPickLimitRaw = trim((string)($_POST['pref_participation_quick_pick_limit'] ?? '10'));
+        // Anzahl wird seit der Ampel-Darstellung nicht mehr abgefragt; bisherigen Wert behalten.
+        $quickPickLimitRaw = trim((string)($_POST['pref_participation_quick_pick_limit'] ?? (string)$quickPickLimit));
         if($quickPickLimitRaw==='') $quickPickLimitRaw='10';
         if(!preg_match('/^\d+$/',$quickPickLimitRaw)){
           throw new Exception('Bitte für den Quick-Pick eine ganze Zahl eingeben.');
@@ -251,10 +252,7 @@ render_header('Konto',$u);
             <span>Ausblenden</span>
           </label>
         </div>
-        <div style="height:10px"></div>
-        <label class="muted">Anzahl angezeigter Schüler:innen</label>
-        <input class="input" name="pref_participation_quick_pick_limit" type="number" min="1" max="30" value="<?php echo h((string)((int)($u['pref_participation_quick_pick_limit'] ?? 10) ?: 10)); ?>">
-        <div class="small muted settings-panel-note">Zeigt in der Mitarbeit-Erfassung Schüler:innen mit den wenigsten oder keinen bisherigen Bewertungen in diesem Fach und dieser Klasse. Der Quick-Pick ist nur ein Vorschlag und speichert noch keine Auswahl.</div>
+        <div class="small muted settings-panel-note">Färbt in der Mitarbeit-Erfassung Liste und Sitzplan dezent ein, wie oft jemand in dieser Klasse und diesem Fach schon erfasst wurde – stufenlos von Rot (selten) über Gelb bis Grün (oft), verglichen mit dem Klassendurchschnitt. Der Quick-Pick ist nur eine Orientierung und wählt niemanden aus.</div>
       </div>
     </div>
 
